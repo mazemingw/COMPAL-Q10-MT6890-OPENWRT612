@@ -26,4 +26,15 @@
  maximum-speed="super-speed";
  mediatek,u3p-dis-msk=<0>;
  mediatek,usb3-drd;
+ /* Stock firmware is OTG + extcon-usb-gpio: the extcon reports
+  * EXTCON_USB_HOST=0/EXTCON_USB=1 and mainline mtu3 switches to device. */
+ dr_mode="otg";
+ extcon=<&q10_extcon_usb>;
+};
+/ {
+ q10_extcon_usb: extcon_usb {
+  compatible = "linux,extcon-usb-gpio";
+  id-gpio = <&pio 40 0>;
+  vbus-gpio = <&pio 42 1>;
+ };
 };
