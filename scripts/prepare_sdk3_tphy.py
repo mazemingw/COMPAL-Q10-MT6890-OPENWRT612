@@ -1,4 +1,11 @@
-"""Q10 USB TPHY provider following its SDK's firmware-preserved USB3 init."""
+"""Q10 USB TPHY provider.
+
+The opt-in --full-usb2-trial mode patches the USB2 side from the SDK. By
+default the USB3 path is left exactly as mainline: phy_efuse_set() applies the
+TX/RX/IEXT calibration with force bits, and u3_phy_instance_init() programs the
+RxDetect/LFPS/CDR timers. Both were previously neutered by an SDK-derived
+assumption that firmware had already tuned the U3 PHY, which left it in RxDetect.
+"""
 from pathlib import Path
 import re,shutil,sys
 R=Path(__file__).resolve().parents[1];K=R/'build/product2/linux-6.12.118'
@@ -36,8 +43,13 @@ if full:
  \tdevice_property_read_u32(dev, "mediatek,eye-disc", &instance->eye_disc);
  \tdevice_property_read_u32(dev, "mediatek,rx-sqth", &instance->rx_sqth);
  '''+needle)
-needle='\tphy_efuse_set(instance);';assert s.count(needle)==1
-s=s.replace(needle,'\tif (instance->type != PHY_TYPE_USB3'+(' && instance->type != PHY_TYPE_USB2' if full else '')+')\n\t\tphy_efuse_set(instance);')
+# The mainline phy_efuse_set() applies USB3 TX/RX impedance and IEXT-current
+# calibration WITH the force bits (P3D_RG_FORCE_TX_IMPEL/RX_IMPEL) and the
+# AUTO_LOAD_DIS bit. An earlier SDk-derived revision skipped this call for
+# USB3 and re-applied a weaker version without the force bits, which left the
+# U3 PHY uncalibrated and stuck in RxDetect. Restore the full mainline call
+# for every PHY type; only the opt-in USB2 full trial changes path remain below.
+assert '\tphy_efuse_set(instance);' in s
 if full:s=s.replace('\t\ths_slew_rate_calibrate(tphy, instance);','\t\t/* SDK preserves its programmed USB2 slew settings. */')
 needle='\t\tu3_phy_instance_init(tphy, instance);';assert s.count(needle)==1
 # Stock Q10: the USB3 PHY must be initialised by the driver. This function is
@@ -48,30 +60,10 @@ needle='\t\tu3_phy_instance_init(tphy, instance);';assert s.count(needle)==1
 # itself, which is exactly the state the link was reported stuck in. Mainline
 # behaviour is restored; nothing about the USB2 path changes.
 assert 'u3_phy_instance_init(tphy, instance);' in s
-# SDK writes only nonzero efuse fields, with neither FORCE_IMP nor AUTO_LOAD_DIS.
-needle='\tswitch (instance->type) {\n\tcase PHY_TYPE_USB2:'
-start=s.index('static void phy_efuse_set(')
-pos=s.index(needle,start)
-# The USB3 power-on is a no-op in this generation. Add the SDK calibration
-# alongside the mainline power callback, without touching USB2's established path.
-start=s.index('static int mtk_phy_power_on(');end=s.index('\n}',start)
-body=s[start:end]
-needle='\treturn 0;';assert needle in body
-body=body.replace(needle,'''\tif (instance->type == PHY_TYPE_USB2 && instance->efuse_sw_en && instance->efuse_intr)
-\t\tmtk_phy_update_field(instance->u2_banks.com + U3P_USBPHYACR1, PA1_RG_INTR_CAL, instance->efuse_intr);
-\tif (instance->type == PHY_TYPE_USB3 && instance->efuse_sw_en) {
-\t\tstruct u3phy_banks *b = &instance->u3_banks;
-\t\tif (instance->efuse_intr)
-\t\t\tmtk_phy_update_field(b->phya + U3P_U3_PHYA_REG0, P3A_RG_IEXT_INTR, instance->efuse_intr);
-\t\tif (instance->efuse_rx_imp)
-\t\t\tmtk_phy_update_field(b->phyd + U3P_U3_PHYD_IMPCAL1, P3D_RG_RX_IMPEL, instance->efuse_rx_imp);
-\t\tif (instance->efuse_tx_imp)
-\t\t\tmtk_phy_update_field(b->phyd + U3P_U3_PHYD_IMPCAL0, P3D_RG_TX_IMPEL, instance->efuse_tx_imp);
-\t}
-'''+needle)
-if not full:
- body=body.replace('\tif (instance->type == PHY_TYPE_USB2 && instance->efuse_sw_en && instance->efuse_intr)\n\t\tmtk_phy_update_field(instance->u2_banks.com + U3P_USBPHYACR1, PA1_RG_INTR_CAL, instance->efuse_intr);\n','')
-s=s[:start]+body+s[end:]
+# The USB3 power-on calibration patch that previously lived here is removed:
+# the mainline mtk_phy_power_on() already calls phy_efuse_set() (with force
+# bits) for all PHY types, so the weaker no-force version it duplicated was
+# both redundant and the reason U3 stayed in RxDetect.
 s=re.sub(r'(\.name\s*=\s*)"mtk-tphy"',r'\1"q10-tphy-sdk"',s)
 assert '"q10-tphy-sdk"' in s
 (R/'port/sdk3/q10_tphy_sdk.c').write_text(s)
