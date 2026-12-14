@@ -1,33 +1,25 @@
 // SPDX-License-Identifier: GPL-2.0-only
-/* Q10 USB3 power rail.
+/* Q10 USB3 bring-up device tree.
  *
- * The stock Q10 device tree gives usb@11201000 a vusb33-supply pointing at the
- * MT6330 "vusb" LDO (regulator-name "vusb", 3.0 V). Mainline mtu3 does
+ * This overlay pins ssusb to SuperSpeed and enables the USB3 PHY lanes, but
+ * intentionally does NOT add a vusb33-supply. Mainline mtu3_plat.c does
  *     ssusb->vusb33 = devm_regulator_get(dev, "vusb33");
- * and then regulator_enable()s it before probing. With no supplier in the
- * tree that call returns the dummy regulator, enable() succeeds without
- * touching hardware, and the U3 PHY is left without its analog rail - which
- * is the reported "stuck in RxDetect" state.
+ * (not the optional variant). With no supplier in the tree, the regulator
+ * core returns the dummy regulator and enable() is a successful no-op, so
+ * the controller probes normally and USB2 stays usable.
  *
- * This keeps the stock topology but supplies an always-on fixed regulator so
- * the driver always gets a real (never deferred, never failing) supplier. The
- * actual MT6330 LDO bit is switched on by /usr/sbin/q10-usb-up through
- * q10_vusb.ko, best effort, so a rail failure still leaves USB2 usable.
+ * Adding a "regulator-fixed" vusb33 node makes that get() fail instead:
+ * CONFIG_REGULATOR_FIXED_VOLTAGE is not enabled in this kernel, so the node
+ * has no driver, and mtu3 probe aborts with "failed to get vusb33" -- which
+ * inn a USB3 AND USB2 (no UDC) all fail together. Do not reintroduce it.
  *
- * power-domains is deliberately not added: this port's scpsys exposes only
- * the PCIe and SGMII domains, and the SSUSB domain is already powered by LK.
+ * The actual U3 PHY analog rail (MT6330 "vusb" 3.0 V LDO) is switched on by
+ * q10_vusb.ko, which writes the MT6330 SPMI register directly and does not go
+ * through the regulator framework.
  */
 #include "mt6890-q10-product2-sdk3.dts"
-/ {
-	vusb33: regulator-vusb33 {
-		compatible = "regulator-fixed";
-		regulator-name = "vusb33";
-		regulator-min-microvolt = <3000000>;
-		regulator-max-microvolt = <3000000>;
-		regulator-always-on;
-		regulator-boot-on;
-	};
-};
 &q10_ssusb {
-	vusb33-supply = <&vusb33>;
+	maximum-speed = "super-speed";
+	mediatek,u3p-dis-msk = <0>;
+	mediatek,usb3-drd;
 };
