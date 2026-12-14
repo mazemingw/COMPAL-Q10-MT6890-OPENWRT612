@@ -1,0 +1,33 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Q10 USB3 power rail.
+ *
+ * The stock Q10 device tree gives usb@11201000 a vusb33-supply pointing at the
+ * MT6330 "vusb" LDO (regulator-name "vusb", 3.0 V). Mainline mtu3 does
+ *     ssusb->vusb33 = devm_regulator_get(dev, "vusb33");
+ * and then regulator_enable()s it before probing. With no supplier in the
+ * tree that call returns the dummy regulator, enable() succeeds without
+ * touching hardware, and the U3 PHY is left without its analog rail - which
+ * is the reported "stuck in RxDetect" state.
+ *
+ * This keeps the stock topology but supplies an always-on fixed regulator so
+ * the driver always gets a real (never deferred, never failing) supplier. The
+ * actual MT6330 LDO bit is switched on by /usr/sbin/q10-usb-up through
+ * q10_vusb.ko, best effort, so a rail failure still leaves USB2 usable.
+ *
+ * power-domains is deliberately not added: this port's scpsys exposes only
+ * the PCIe and SGMII domains, and the SSUSB domain is already powered by LK.
+ */
+#include "mt6890-q10-product2-sdk3.dts"
+/ {
+	vusb33: regulator-vusb33 {
+		compatible = "regulator-fixed";
+		regulator-name = "vusb33";
+		regulator-min-microvolt = <3000000>;
+		regulator-max-microvolt = <3000000>;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+};
+&q10_ssusb {
+	vusb33-supply = <&vusb33>;
+};

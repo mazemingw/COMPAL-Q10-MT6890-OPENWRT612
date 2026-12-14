@@ -9,16 +9,22 @@ files={
  'q10-phone-status':'usr/sbin/q10-phone-status','q10-phone.lua':'usr/lib/q10/q10-phone.lua',
  'q10-phone-header.js':'www/luci-static/resources/q10-phone-header.js',
  'q10-usb-up-sdk3':'usr/sbin/q10-usb-up',
+ 'q10-call.lua':'usr/lib/q10/q10-call.lua','q10-dial.js':'www/luci-static/resources/view/q10/dial.js',
+ 'q10-apn.js':'www/luci-static/resources/view/q10/apn.js',
 }
 for name,dest in files.items():
  p=root/dest;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes((src/name).read_bytes());p.chmod(0o755 if not name.endswith(('.js','.lua')) else 0o644)
-for name in ['q10-sms','q10-ims-profile','q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_tphy_sdk.ko','mtu3.ko']:
+for name in ['q10-sms','q10-ims-profile','q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_tphy_sdk.ko','q10_vusb.ko','mtu3.ko']:
  p=root/'lib/q10'/name;p.write_bytes((out/name).read_bytes());p.chmod(0o755 if not name.endswith('.ko') else 0o644)
 release=(out/'kernelrelease').read_text().strip()
-for name in ['q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_tphy_sdk.ko','mtu3.ko']:
+for name in ['q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_tphy_sdk.ko','q10_vusb.ko','mtu3.ko']:
  p=root/'lib/modules'/release/name
  if p.exists() or p.is_symlink():p.unlink()
  p.symlink_to('../../q10/'+name)
+# The USB2 recovery marker is created only by the runtime fallback after a
+# failed SuperSpeed attempt. A shipped root must not carry it, or every boot
+# would start pinned to USB2 and USB3 could never be tried.
+(root/'etc/q10/usb2-recovery').unlink(missing_ok=True)
 (root/'usr/sbin/q10-usb-config').write_bytes((R/'port/usb1/q10-usb-config').read_bytes())
 # Module consumers verify this manifest before enabling the RF PMIC. Generate
 # it after every module overlay, including USB and power telemetry changes.
@@ -48,11 +54,13 @@ if 'q10_sgm7220.ko' not in s:
  p.write_bytes(s.encode())
 p=root/'usr/share/luci/menu.d/luci-app-q10.json';menu=json.loads(p.read_text())
 menu['admin/services/q10-sms']={'title':'短信收发','order':57,'action':{'type':'view','path':'q10/sms'},'depends':{'acl':['luci-app-q10']}}
+menu['admin/services/q10-dial']={'title':'拨号盘','order':58,'action':{'type':'view','path':'q10/dial'},'depends':{'acl':['luci-app-q10']}}
 p.write_text(json.dumps(menu,ensure_ascii=False))
 p=root/'usr/share/rpcd/acl.d/luci-app-q10.json';acl=json.loads(p.read_text());group=acl['luci-app-q10']
-for method in ['phone','sms_inbox']:
+for method in ['phone','sms_inbox','call_status']:
  if method not in group['read']['ubus']['q10']:group['read']['ubus']['q10'].append(method)
-if 'sms_send' not in group['write']['ubus']['q10']:group['write']['ubus']['q10'].append('sms_send')
+for method in ['sms_send','dial','hangup']:
+ if method not in group['write']['ubus']['q10']:group['write']['ubus']['q10'].append(method)
 p.write_text(json.dumps(acl,ensure_ascii=False))
 for relative in ['usr/share/ucode/luci/template/themes/argon/footer.ut','usr/lib/lua/luci/view/themes/design/footer.htm']:
  p=root/relative

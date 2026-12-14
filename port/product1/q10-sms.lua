@@ -57,8 +57,18 @@ function S.decode(hex)
  else body='[二进制短信] '..hex:sub(p*2-1) end
  return {number=number,text=body,time=stamp,direction=kind==0 and 'received' or 'sent',part=part}
 end
+-- Accept a plain 11-digit mainland mobile number and add +86 automatically,
+-- so the UI never has to force the country prefix on the user.
+local function normalize(number)
+ number=tostring(number or ''):gsub('[%s%-%(%)]','')
+ if number:match('^%+[1-9]%d+$') and #number>=5 and #number<=16 then return number end
+ if #number==13 and number:match('^861[3-9]'..string.rep('%d',9)) then return '+'..number end
+ if #number==11 and number:match('^1[3-9]'..string.rep('%d',9)) then return '+86'..number end
+ if #number>=10 and #number<=12 and number:match('^0[1-9]%d+$') then return '+86'..number end
+ error('号码格式无效：可用 11 位手机号、带 +86 的号码，或 0 开头的固话')
+end
 function S.encode(number,text)
- assert(type(number)=='string' and number:match('^%+[1-9]%d+$') and #number>=5 and #number<=16,'请输入 +国家码开头的手机号')
+ number=normalize(number)
  assert(type(text)=='string' and #text>0 and #text<=210,'短信内容为空或过长')
  local out={};local i=1
  while i<=#text do local a=text:byte(i);local cp
@@ -91,11 +101,12 @@ function S.inbox()
  return {messages=messages,sent=sent,storage='SIM',note='已读取 SIM 收件箱；读取后短信会标记为已读'}
 end
 function S.send(a)
- local pdu=S.encode(a.number,a.text)
+ local number=normalize(a.number)
+ local pdu=S.encode(number,a.text)
  local raw=run('flock -w 10 /var/lock/q10-mipc.lock timeout 40 chroot /tmp/q10-cell/root /bin/sh -c '..quote('exec -a /usr/bin/mipc_wan_cli /usr/libexec/q10/sms --send-pdu '..pdu))
  local code=raw:match('SMS_RESULT=(%d+)');assert(code=='0','短信未确认发送成功，请勿立即重复发送：'..raw:sub(1,180))
  local path='/etc/q10/sms-sent.json';local f=io.open(path);local history={};if f then history=json.parse(f:read('*a')) or {};f:close() end
- table.insert(history,1,{number=a.number,text=a.text,time=os.date('%Y-%m-%d %H:%M:%S'),reference=tonumber(raw:match('MR=(%d+)'))})
+ table.insert(history,1,{number=number,text=a.text,time=os.date('%Y-%m-%d %H:%M:%S'),reference=tonumber(raw:match('MR=(%d+)'))})
  while #history>50 do table.remove(history) end
  f=io.open(path..'.new','w');if f then f:write(json.stringify(history));f:close();fs.chmod(path..'.new',384);os.rename(path..'.new',path) end
  return {ok=true,message='模组已提交短信；实际送达以收件人为准',reference=tonumber(raw:match('MR=(%d+)'))}

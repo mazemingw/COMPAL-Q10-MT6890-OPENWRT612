@@ -40,7 +40,14 @@ needle='\tphy_efuse_set(instance);';assert s.count(needle)==1
 s=s.replace(needle,'\tif (instance->type != PHY_TYPE_USB3'+(' && instance->type != PHY_TYPE_USB2' if full else '')+')\n\t\tphy_efuse_set(instance);')
 if full:s=s.replace('\t\ths_slew_rate_calibrate(tphy, instance);','\t\t/* SDK preserves its programmed USB2 slew settings. */')
 needle='\t\tu3_phy_instance_init(tphy, instance);';assert s.count(needle)==1
-s=s.replace(needle,'\t\t/* FG360 SDK: firmware initializes USB3, preserve its analog tuning. */\n\t\tdev_info(tphy->dev, "Q10 SDK USB3: preserving firmware PHY tuning\\n");')
+# Stock Q10: the USB3 PHY must be initialised by the driver. This function is
+# the one that programs the RxDetect timers (U3P_U3_PHYD_RXDET1/RXDET2), the
+# LFPS wake threshold, the CDR limits and the XSQ/XTAL gating. An earlier
+# SDK-derived build replaced this call with a no-op on the theory that the
+# firmware had already tuned the PHY; that skipped the RxDetect programming
+# itself, which is exactly the state the link was reported stuck in. Mainline
+# behaviour is restored; nothing about the USB2 path changes.
+assert 'u3_phy_instance_init(tphy, instance);' in s
 # SDK writes only nonzero efuse fields, with neither FORCE_IMP nor AUTO_LOAD_DIS.
 needle='\tswitch (instance->type) {\n\tcase PHY_TYPE_USB2:'
 start=s.index('static void phy_efuse_set(')

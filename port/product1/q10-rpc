@@ -1,13 +1,16 @@
 #!/bin/sh
 . /usr/share/libubox/jshn.sh
 case "$1" in
- list) echo '{"status":{},"cpu":{},"power":{},"radio":{},"phone":{},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":"Integer","arfcn":"Integer","pci":"Integer"},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"}}';exit 0;;
+  list) echo '{"status":{},"cpu":{},"power":{},"radio":{},"phone":{},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":"Integer","arfcn":"Integer","pci":"Integer"},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"},"dial":{"number":"String"},"hangup":{},"call_status":{}}';exit 0;;
  call) method="$2";; *) exit 1;;
 esac
 case "$method" in
  sms_inbox) exec lua /usr/lib/q10/q10-sms.lua inbox;;
  sms_send) exec lua /usr/lib/q10/q10-sms.lua send;;
- phone) exec /usr/sbin/q10-phone-status;;
+ call_status) exec lua /usr/lib/q10/q10-call.lua status;;
+ dial) exec lua /usr/lib/q10/q10-call.lua dial;;
+ hangup) exec lua /usr/lib/q10/q10-call.lua hangup;;
+  phone) exec /usr/sbin/q10-phone-status;;
  cpu) exec lua /usr/lib/q10/q10-radio.lua --cpu;;
  power) exec lua /usr/lib/q10/q10-radio.lua --power;;
  control_status) echo '{}' | /usr/sbin/q10-control status;;

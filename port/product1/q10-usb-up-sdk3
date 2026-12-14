@@ -2,6 +2,19 @@
 set -eu
 case "$(uname -r)" in *-q10-openwrt-product2) ;; *) echo 'Wrong kernel version';exit 1;;esac
 if [ ! -d /sys/module/q10_usb_guard ];then insmod /lib/q10/q10_usb_guard.ko;fi
+# Stock ssusb takes its analog rail from the MT6330 "vusb" 3.0V LDO. Mainline
+# mtu3 requires a vusb33 regulator and enables it; the device tree supplies an
+# always-on placeholder, so the real rail is switched on here before the
+# controller probes. Without it the USB3 PHY stays in RxDetect. Best effort:
+# USB2 must still come up if the rail cannot be touched.
+if [ ! -d /sys/module/spmi_mtk_pmif ] && [ -f /lib/q10/spmi-mtk-pmif.ko ];then
+ insmod /lib/q10/spmi-mtk-pmif.ko 2>/dev/null || true
+fi
+n=0
+while [ "$n" -lt 10 ] && [ -z "$(ls /sys/bus/spmi/devices 2>/dev/null)" ];do sleep 1;n=$((n+1));done
+if [ ! -d /sys/module/q10_vusb ] && [ -f /lib/q10/q10_vusb.ko ];then
+ insmod /lib/q10/q10_vusb.ko enable=1 2>/dev/null || logger -t q10 'VUSB 3.0V rail enable failed; USB3 may stay in RxDetect'
+fi
 if [ ! -d /sys/module/mtu3 ] && [ ! -d /sys/module/q10_tphy_sdk ] && [ -f /lib/q10/q10_tphy_sdk.ko ];then
  for link in /sys/bus/platform/devices/*11e30000*/driver;do
   [ -L "$link" ] || continue
