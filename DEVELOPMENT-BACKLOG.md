@@ -101,3 +101,11 @@ SDK3 补充：最新完整UBI已重新下载至主机 out/sdk3-kernel/rootfs-sdk
 - 状态：等待用户刷 PRODUCT6 boot-only 包后读 current_speed 与 dmesg。若仍 high-speed 则 da_ref 之外还有 U3 PHY/PLL 问题待查。
 
 2026-12-15 PRODUCT7: da_ref 实测生效（运行 DT clock-names=ref da_ref，clk26m 出现 da_ref 消费者）但 SS 仍失败（开机 CC1、orientation=1 正确、q10_usb_switch 已自动加载）。新线索：主线 phy_parse_property 只有 mediatek,force-mode 才让 u3_phy_instance_init 执行「强制 USB 模式 + PHY 复位重上电」（驱动注释：默认 PCIe RC 模式）。已在 DTB usb3-phy@11e30700 节点补 mediatek,force-mode（保留 da_ref），boot sha256 913e317ccfd7341db3d1691c8501d7fabe2c8fa821c04648f72b4529920fe767，out/sdk3-usb3fix-forcemode；package_product7_bootfix.py -> C:/q10-openwrt-product7-bootfix-20261215（只 boot_a/boot_b）。commit 4bd9840。待用户刷入验证；user 换过线缆仍 USB2。
+
+2026-12-15 PRODUCT7 实测仍失败（22.09s super-speed pullup → 37.16s 回退 high-speed）。后续（对话重建后继续）：
+- 发现 VM 可用（Q10_BUILD_PASSWORD 环境变量可跑 build_host.py；凭据不写入仓库）。在 VM 上试了 no-op tphy：把生成源 port/sdk3/q10_tphy_sdk.c 的 u3_phy_instance_init 调用注释（35552 字节，sha c66810ef…34e706），在线重载 tphy+mtu3（gadget 先设 0x0300/super-speed）→ 仍 20 秒 not attached/ltssm 1/opstate 0。无改善。备份在 VM /tmp/q10_tphy_sdk_clean.{c,ko}。
+- 用自写 q10_usbdump.ko（VM 上编译，6032 字节；ioremap 0x11e30700 0x900）实机 dump U3 PHY：TOP1=0x4b000003（PHY_MODE=1 FORCE=1）、IMPCAL0/1=0x88020805（force=1 tx=8 rx=8）、RSV=0x1000（auto_load_dis=1）、LFPS1=0x00340150（FWAKE 0x34）、RXDET1/2 字段 0x10、CDR1/PHYA/XTALCTL3 均主线值 → 主线 PHY 初始化+force-mode+校准确已生效。
+- 注意：da_ref 是 clk26m（fixed-clock，常开无门控）→ 加 da_ref 只是 clk 记账，物理上 26M 一直在；不是真正根因。
+- 主机侧（Windows）证据：Kernel-PnP/Configuration 日志在 01:40-02:25 所有 SS 尝试期间没有任何 400/410/430 事件；旧「未知 USB 设备(端口重置失败)」幽灵 LastArrival=12/14 08:48:19（昨天旧实验，非本轮）。02:16:02 换线/重启时见到 VID_0E8D&PID_2000（MediaTek Preloader，正常启动瞬态）+ VMware Vid_0E0F 代理。→ 本轮主机从未看到 SS 设备存在。
+- 设备已恢复 /lib/q10/q10_tphy_sdk.ko 为干净版 6a9398c1…（SHA256SUMS 重建）；当前运行内存仍是 noop 版，重启后加载干净版。当前 UDC configured/high-speed。
+- 下一步建议：验证旧固件(4.19 op-gaibanbao/原厂)当前是否仍能 USB3（确认硬件/线缆/主机口）；或找 MT6890 专用 PHY/PLL 初始化差异。
