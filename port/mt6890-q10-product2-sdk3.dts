@@ -14,6 +14,9 @@
    * Stock DT supplied the analog reference as "u3phya_ref" = clk26m;
    * without da_ref the U3 PHY analog block is never clocked. */
   clocks=<&clk26m>,<&clk26m>;clock-names="ref","da_ref";
+  /* Mainline u3_phy_instance_init() only switches the PHY from its default
+   * PCIe RC mode to USB mode (and resets/re-powers it) when this is set. */
+  mediatek,force-mode;
   nvmem-cells=<&q10_u3_intr>,<&q10_u3_rx>,<&q10_u3_tx>;
   nvmem-cell-names="intr","rx_imp","tx_imp";
  };
