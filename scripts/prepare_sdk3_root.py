@@ -14,10 +14,10 @@ files={
 }
 for name,dest in files.items():
  p=root/dest;p.parent.mkdir(parents=True,exist_ok=True);p.write_bytes((src/name).read_bytes());p.chmod(0o755 if not name.endswith(('.js','.lua')) else 0o644)
-for name in ['q10-sms','q10-ims-profile','q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_tphy_sdk.ko','q10_vusb.ko','mtu3.ko']:
+for name in ['q10-sms','q10-ims-profile','q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_usb_switch.ko','q10_tphy_sdk.ko','q10_vusb.ko','mtu3.ko']:
  p=root/'lib/q10'/name;p.write_bytes((out/name).read_bytes());p.chmod(0o755 if not name.endswith('.ko') else 0o644)
 release=(out/'kernelrelease').read_text().strip()
-for name in ['q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_tphy_sdk.ko','q10_vusb.ko','mtu3.ko']:
+for name in ['q10_power.ko','q10_i2c_sdk.ko','q10_impe_clock.ko','q10_sgm7220.ko','q10_usb_switch.ko','q10_tphy_sdk.ko','q10_vusb.ko','mtu3.ko']:
  p=root/'lib/modules'/release/name
  if p.exists() or p.is_symlink():p.unlink()
  p.symlink_to('../../q10/'+name)

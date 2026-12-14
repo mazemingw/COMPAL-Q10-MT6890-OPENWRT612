@@ -2,6 +2,12 @@
 set -eu
 case "$(uname -r)" in *-q10-openwrt-product2) ;; *) echo 'Wrong kernel version';exit 1;;esac
 if [ ! -d /sys/module/q10_usb_guard ];then insmod /lib/q10/q10_usb_guard.ko;fi
+# Type-C SuperSpeed lane mux (PTN36241G/FUSB304, GPIO92..95). Mainline has
+# no driver for the stock "mediatek,typec_switch" node, so these pins stay
+# in the unconfigured LK state unless this module sets them before U3 training.
+if [ ! -d /sys/module/q10_usb_switch ] && [ -f /lib/q10/q10_usb_switch.ko ];then
+ insmod /lib/q10/q10_usb_switch.ko 2>/dev/null || logger -t q10 'USB3 data switch init failed; Type-C SS mux may be unconfigured'
+fi
 # Stock ssusb takes its analog rail from the MT6330 "vusb" 3.0V LDO. Mainline
 # mtu3 requires a vusb33 regulator and enables it; the device tree supplies an
 # always-on placeholder, so the real rail is switched on here before the
