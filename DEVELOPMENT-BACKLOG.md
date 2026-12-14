@@ -92,3 +92,10 @@ SDK3 补充：最新完整UBI已重新下载至主机 out/sdk3-kernel/rootfs-sdk
 - Windows pnputil重启端口4的代理长时间挂起，已取消该进程；只读Get-PnpDeviceProperty全属性查询也挂起，已取消。没有未完成的PnP命令。scripts/windows_usb_ports.py 用Windows SDK IOCTL只读检查hub（2秒超时），physical root hub index0=4&163cf0f；port4缓存描述符VID/PID0，statusConnected，port17 FailedEnumeration。对经registry/VM日志核实Q10端口4的一次CYCLE_PORT返回433（无此设备）。没有重置整个USB控制器/其他端口，没有移除驱动包，没有重启Windows。已异步请用户再拔插一次以释放旧代理，尚等回复。
 - 原厂已留证据 evidence/live/boot-log.txt：max_speed super-speed 后实际 high-speed config #1，不能据此证明这台原厂已经实测SuperSpeed，也不能反向断言PCB不支持。SDK/root完整包仍不能宣称USB3已修好。
 - 新候选 b99e9f12… 是此次 SGM 模块和启动顺序之前的产物，再次过期；未刷入。待基础功能完成再重新生成，不覆盖历史包。当前源码/VM同步尚有未同步的最新SGM/rootprepare/IMS脚本变更，VM现已关闭，勿误用旧候选。
+
+2026-12-15 USB3 根因（对话重建后继续）：
+- 主线 phy-mtk-tphy 每个 PHY 实例用 clk_bulk_get_optional 取两个时钟："ref" + "da_ref"（analog）。我们的 usb3-phy@11e30700 只有 ref=<&clk26m>，缺 da_ref；原厂 tphy 用 u3phya_ref=clk26m。U3 PHY analog 参考时钟从未使能 -> SS 训练永远停在 RxDetect（ltssm 0x1、opstate 0x0，device not attached；主机侧看到 SS 终端电阻后按 USB3 规范不回退 HS）。
+- 实机试验（不刷机，在线 reload mtu3）：q10_usb_switch.ko 手工 insmod 后 GPIO92-95 被配置（对比 LK 默认引脚值确实变了）；SS 模式 + gadget super-speed 仍 not attached 20s；gadget 只声称 USB2（bcdUSB 0x200）时 2 秒 HS 枚举成功。U3 电源状态位正常、clk26m 已使能、efuse 校准值 intr16/rx8/tx8 已写入。
+- 已修：DTB 在 usb3-phy@11e30700 节点补 clocks=<clk26m,clk26m>、clock-names="ref","da_ref"（out/sdk3-kernel/mt6890-q10-usb3fix-daref.dtb，只改这两属性）。pack_repartition_boot.py 重签 -> out/sdk3-usb3fix-daref/ boot sha256 2ab02f9a37c9c1542ebffc5ad1c01e904465f019e8af5752d9857539cc86c8ed（kernel Image 未变）。scripts/package_product6_bootfix.py -> C:/q10-openwrt-product6-bootfix-20261215/flash-bootonly.xml（只 boot_a+boot_b）。commit ab82d72。
+- q10_usb_switch.ko 开机自动加载：port/product1/q10-usb-up-sdk3 在 q10_usb_guard 之后 insmod /lib/q10/q10_usb_switch.ko；已在线推送设备 /usr/sbin/q10-usb-up（rootfs 持久化），/lib/q10/q10_usb_switch.ko 及 SHA256SUMS 已含它；prepare_sdk3_root.py 两处模块清单补上 q10_usb_switch.ko。commit 39fc0ea。
+- 状态：等待用户刷 PRODUCT6 boot-only 包后读 current_speed 与 dmesg。若仍 high-speed 则 da_ref 之外还有 U3 PHY/PLL 问题待查。
