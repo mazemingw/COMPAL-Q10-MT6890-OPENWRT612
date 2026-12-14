@@ -1,0 +1,31 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6890-q10-product1.dts"
+/ {
+ aliases { i2c4 = &q10_i2c4; };
+ q10_i2c4: i2c@11c44000 {
+  compatible = "compal,mt6890-i2c";
+  reg = <0 0x11c44000 0 0x1000>, <0 0x10217280 0 0x80>;
+  interrupts = <0 0x74 4>;
+  clocks = <&infracfg_ao 56>, <&infracfg_ao 15>;
+  clock-names = "main", "dma";
+  clock-div = <5>; clock-frequency = <100000>;
+  #address-cells = <1>; #size-cells = <0>;
+  charger@5b { compatible = "compal,q10-rt9467-telemetry"; reg = <0x5b>; };
+  /* PVT boards skip BQ27426 in stock; do not invent a gauge at 0x55. */
+ };
+ q10_lvts: lvts@1100b000 {
+  compatible = "mediatek,mt6880-lvts";
+  reg = <0 0x1100b000 0 0x1000>, <0 0x11278000 0 0x1000>, <0 0x10001000 0 0x1000>;
+  interrupts = <0 169 4>, <0 170 4>;
+  clocks = <&infracfg_ao 11>; clock-names = "lvts_clk";
+  nvmem-cells = <&q10_lvts_cal>; nvmem-cell-names = "e_data1";
+  #thermal-sensor-cells = <1>;
+ };
+ thermal-zones {
+  soc_max { polling-delay = <5000>; polling-delay-passive = <1000>;thermal-sensors = <&q10_lvts 0>;
+   trips { critical { temperature = <117000>;hysteresis = <2000>;type = "critical"; }; };
+  };
+  cpu_little0 { polling-delay = <5000>;polling-delay-passive = <1000>;thermal-sensors = <&q10_lvts 1>; };
+ };
+};
+&q10_efuse { q10_lvts_cal: calibration@1e0 { reg = <0x1e0 0x24>; }; };

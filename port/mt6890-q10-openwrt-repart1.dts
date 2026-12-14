@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6890-q10-openwrt-modem3.dts"
+/ { model = "CAT Q10 (MT6890) OpenWrt REPART1 direct UBIFS root"; };
+&nfi { compatible = "q10,mt6880-nfc-repartition1"; };

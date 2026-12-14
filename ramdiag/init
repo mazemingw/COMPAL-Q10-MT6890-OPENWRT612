@@ -1,0 +1,27 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+export PATH=/bin:/sbin
+export HOME=/root
+export TERM=vt100
+umask 022
+/bin/busybox --install -s /bin
+mount -t proc -o nosuid,nodev,noexec proc /proc
+mount -t sysfs -o nosuid,nodev,noexec sysfs /sys
+mount -t devtmpfs -o nosuid devtmpfs /dev
+exec </dev/console >/dev/console 2>&1
+mkdir -p /dev/pts /tmp /run
+mount -t devpts -o nosuid,noexec devpts /dev/pts
+mount -t tmpfs -o mode=1777,nosuid,nodev,size=64m tmpfs /tmp
+mount -t tmpfs -o mode=0755,nosuid,nodev,size=8m tmpfs /run
+export PS1='q10-ramdiag# '
+echo Q10_RAMDIAG_INIT_READY
+echo 'RAM-only diagnostics: no flash root, storage, network or modem support.'
+q10-report > /tmp/boot-report.txt 2>&1
+cat /tmp/boot-report.txt
+echo Q10_RAMDIAG_CONSOLE_READY
+# PID 1 remains alive and reaps the diagnostic shell. No auto reboot or flash.
+while :; do
+	setsid cttyhack /bin/sh -i
+	echo 'Diagnostic shell exited; starting another shell.'
+	sleep 1
+done

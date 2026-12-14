@@ -1,0 +1,57 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* PCIe0/NXP probe stage; manual driver load. No Ethernet or MD activation. */
+#include "mt6890-q10-openwrt-usb1.dts"
+&q10_efuse {
+ compatible = "compal,q10-lk-devinfo";
+ q10_segment: segment@78 { reg = <0x78 4>; };
+};
+&pio {
+		pcie0_pins_default: pcie0-default {
+			phandle = <0x6c>;
+
+			mux {
+				pinmux = <0x4301 0x4401 0x4501>;
+				bias-pull-up;
+			};
+		};
+};
+/ {
+ q10_spm_syscon: syscon@10006000 {
+  compatible = "mediatek,mt6890-scpsys", "syscon", "simple-mfd";
+  reg = <0 0x10006000 0 0x1000>;
+  q10_spm: power-controller {
+   compatible = "compal,q10-pcie-power-controller";
+   #address-cells = <1>; #size-cells = <0>; #power-domain-cells = <1>;
+   power-domain@1 { reg = <1>; #power-domain-cells = <0>; };
+   power-domain@11 { reg = <17>; #power-domain-cells = <0>; };
+  };
+ };
+ q10_pciephy0: phy@11e40000 {
+  compatible = "mediatek,mt6880-pcie-phy";
+  reg = <0 0x11e40000 0 0x10000>, <0 0x11e50000 0 0x10000>;
+  reg-names = "phy-sif", "phy-ckm";
+  #phy-cells = <0>;
+  nvmem = <&q10_efuse>; nvmem-names = "mtk_efuse";
+  nvmem-cells = <&q10_segment>; nvmem-cell-names = "efuse_segment_cell";
+  power-domains = <&q10_spm 17>;
+ };
+ q10_pcie0: pcie@11280000 {
+  compatible = "mediatek,mt6880-pcie";
+  device_type = "pci";
+  reg = <0 0x11280000 0 0x2000>; reg-names = "pcie-mac";
+  linux,pci-domain = <0>; #address-cells = <3>; #size-cells = <2>;
+  interrupts = <0 0x145 4>; bus-range = <0 255>;
+  ranges = <0x82000000 0 0 0 0x30000000 0 0x10000000>;
+  clocks = <&infracfg_ao 39>, <&infracfg_ao 41>, <&infracfg_ao 98>, <&infracfg_ao 86>, <&infracfg_ao 113>;
+  wake-gpio = <&pio 68 1>;
+  phys = <&q10_pciephy0>; phy-names = "pcie-phy";
+  power-domains = <&q10_spm 1>; max-link-speed = <1>;
+  pinctrl-names = "default"; pinctrl-0 = <&pcie0_pins_default>;
+  #interrupt-cells = <1>; interrupt-map-mask = <0 0 0 7>;
+  interrupt-map = <0 0 0 1 &q10_pcie_intc0 0>, <0 0 0 2 &q10_pcie_intc0 1>,
+                  <0 0 0 3 &q10_pcie_intc0 2>, <0 0 0 4 &q10_pcie_intc0 3>;
+  q10_pcie_intc0: legacy-interrupt-controller {
+   interrupt-controller; #address-cells = <0>; #interrupt-cells = <1>;
+  };
+ };
+};

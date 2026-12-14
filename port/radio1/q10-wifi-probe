@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+case "$(uname -r)" in *-q10-openwrt-radio1) ;; *) echo 'Wrong kernel'; exit 1;; esac
+[ -d /sys/module/phy_mtk_pcie ] || insmod /lib/q10/phy-mtk-pcie.ko
+[ -d /sys/module/pcie_mediatek_gen3 ] || insmod /lib/q10/pcie-mediatek-gen3.ko
+found=0
+for p in /sys/bus/pci/devices/*; do
+    [ -f "$p/vendor" ] || continue
+    vendor=$(cat "$p/vendor"); device=$(cat "$p/device")
+    printf '%s %s:%s\n' "${p##*/}" "$vendor" "$device"
+    case "$vendor:$device" in 0x1b4b:0x2b43|0x1b4b:0x2b44) found=$((found+1));; esac
+done
+[ "$found" = 2 ] || { echo 'NXP dual function not confirmed; save logs before loading Wi-Fi.'; exit 1; }
+echo Q10_PCIE_NXP9098_READY

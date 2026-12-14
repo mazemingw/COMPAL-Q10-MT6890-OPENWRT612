@@ -1,0 +1,330 @@
+{
+  "schema": 1,
+  "id": "compal-cat-q10-nand-v1",
+  "device": "COMPAL CAT Q10",
+  "nand_bytes": 1073741824,
+  "page_bytes": 4096,
+  "eraseblock_bytes": 262144,
+  "partitions": [
+    {
+      "index": 0,
+      "name": "preloader",
+      "offset": 0,
+      "bytes": 4194304,
+      "linux_writable": false
+    },
+    {
+      "index": 1,
+      "name": "preloader_backup",
+      "offset": 4194304,
+      "bytes": 2097152,
+      "linux_writable": false
+    },
+    {
+      "index": 2,
+      "name": "proinfo",
+      "offset": 6291456,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 3,
+      "name": "misc",
+      "offset": 7340032,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 4,
+      "name": "para",
+      "offset": 8388608,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 5,
+      "name": "expdb",
+      "offset": 9437184,
+      "bytes": 20971520,
+      "linux_writable": false
+    },
+    {
+      "index": 6,
+      "name": "mcf1_a",
+      "offset": 30408704,
+      "bytes": 8388608,
+      "linux_writable": false
+    },
+    {
+      "index": 7,
+      "name": "mcf2_a",
+      "offset": 38797312,
+      "bytes": 8388608,
+      "linux_writable": false
+    },
+    {
+      "index": 8,
+      "name": "mcf1_b",
+      "offset": 47185920,
+      "bytes": 8388608,
+      "linux_writable": false
+    },
+    {
+      "index": 9,
+      "name": "mcf2_b",
+      "offset": 55574528,
+      "bytes": 8388608,
+      "linux_writable": false
+    },
+    {
+      "index": 10,
+      "name": "protect",
+      "offset": 63963136,
+      "bytes": 74448896,
+      "linux_writable": false
+    },
+    {
+      "index": 11,
+      "name": "nvdata",
+      "offset": 138412032,
+      "bytes": 46137344,
+      "linux_writable": false
+    },
+    {
+      "index": 12,
+      "name": "seccfg",
+      "offset": 184549376,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 13,
+      "name": "boot_para",
+      "offset": 185597952,
+      "bytes": 2097152,
+      "linux_writable": false
+    },
+    {
+      "index": 14,
+      "name": "nvram",
+      "offset": 187695104,
+      "bytes": 33554432,
+      "linux_writable": false
+    },
+    {
+      "index": 15,
+      "name": "md1img_a",
+      "offset": 221249536,
+      "bytes": 83886080,
+      "linux_writable": false
+    },
+    {
+      "index": 16,
+      "name": "md1dsp_a",
+      "offset": 305135616,
+      "bytes": 10485760,
+      "linux_writable": false
+    },
+    {
+      "index": 17,
+      "name": "spmfw_a",
+      "offset": 315621376,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 18,
+      "name": "pi_img_a",
+      "offset": 316669952,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 19,
+      "name": "dpm_a",
+      "offset": 317718528,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 20,
+      "name": "medmcu_a",
+      "offset": 318767104,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 21,
+      "name": "sspm_a",
+      "offset": 319815680,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 22,
+      "name": "mcupm_a",
+      "offset": 320864256,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 23,
+      "name": "lk_a",
+      "offset": 321912832,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 24,
+      "name": "tee_a",
+      "offset": 322961408,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 25,
+      "name": "boot_a",
+      "offset": 324009984,
+      "bytes": 33554432,
+      "linux_writable": false
+    },
+    {
+      "index": 26,
+      "name": "rootfs_sig_a",
+      "offset": 357564416,
+      "bytes": 524288,
+      "linux_writable": false
+    },
+    {
+      "index": 27,
+      "name": "md1img_b",
+      "offset": 358088704,
+      "bytes": 83886080,
+      "linux_writable": false
+    },
+    {
+      "index": 28,
+      "name": "md1dsp_b",
+      "offset": 441974784,
+      "bytes": 10485760,
+      "linux_writable": false
+    },
+    {
+      "index": 29,
+      "name": "spmfw_b",
+      "offset": 452460544,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 30,
+      "name": "pi_img_b",
+      "offset": 453509120,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 31,
+      "name": "dpm_b",
+      "offset": 454557696,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 32,
+      "name": "medmcu_b",
+      "offset": 455606272,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 33,
+      "name": "sspm_b",
+      "offset": 456654848,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 34,
+      "name": "mcupm_b",
+      "offset": 457703424,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 35,
+      "name": "lk_b",
+      "offset": 458752000,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 36,
+      "name": "tee_b",
+      "offset": 459800576,
+      "bytes": 1048576,
+      "linux_writable": false
+    },
+    {
+      "index": 37,
+      "name": "boot_b",
+      "offset": 460849152,
+      "bytes": 33554432,
+      "linux_writable": false
+    },
+    {
+      "index": 38,
+      "name": "rootfs_sig_b",
+      "offset": 494403584,
+      "bytes": 524288,
+      "linux_writable": false
+    },
+    {
+      "index": 39,
+      "name": "persist_data",
+      "offset": 494927872,
+      "bytes": 8388608,
+      "linux_writable": false
+    },
+    {
+      "index": 40,
+      "name": "loader_ext_a",
+      "offset": 503316480,
+      "bytes": 262144,
+      "linux_writable": false
+    },
+    {
+      "index": 41,
+      "name": "loader_ext_b",
+      "offset": 503578624,
+      "bytes": 262144,
+      "linux_writable": false
+    },
+    {
+      "index": 42,
+      "name": "oeminfo",
+      "offset": 503840768,
+      "bytes": 67108864,
+      "linux_writable": false
+    },
+    {
+      "index": 43,
+      "name": "rootfs_a",
+      "offset": 570949632,
+      "bytes": 501219328,
+      "linux_writable": true
+    }
+  ],
+  "root_mtd": 43,
+  "rootfs_type": "single UBI volume with direct writable UBIFS root",
+  "pmt": {
+    "offset": 1072168960,
+    "bytes": 524288,
+    "scatter_address": "0xffff0004"
+  },
+  "bbt_reserve": {
+    "offset": 1072693248,
+    "bytes": 1048576
+  },
+  "status": "frozen after user-confirmed REPART3 boot and SSH verification"
+}

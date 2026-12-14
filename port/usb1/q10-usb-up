@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+case "$(uname -r)" in *-q10-openwrt-usb1) ;; *) echo 'Wrong kernel version'; exit 1;; esac
+case "$(awk -F: '$1=="root" {print $2}' /etc/shadow)" in
+    ''|'!'*|'*'*) echo 'Run passwd to set the RAM-session root password, then retry q10-usb-up.'; exit 2;;
+esac
+if [ ! -d /sys/module/q10_usb_guard ]; then insmod /lib/q10/q10_usb_guard.ko; fi
+if [ ! -d /sys/module/mtu3 ]; then insmod /lib/q10/mtu3.ko; fi
+count=0
+while [ "$count" -lt 5 ] && [ -z "$(ls /sys/class/udc)" ]; do sleep 1; count=$((count+1)); done
+udc=$(ls /sys/class/udc | head -n 1)
+[ -n "$udc" ] || { echo 'No USB device controller registered; save dmesg.'; exit 1; }
+exec q10-usb-config "$udc"

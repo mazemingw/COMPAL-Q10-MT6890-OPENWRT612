@@ -1,0 +1,35 @@
+#!/bin/sh
+# Run under OpenWrt preinit while its PID1 watchdog handler is already active.
+q10_mount_persistent() {
+ echo Q10_PERSIST_HOOK_ENTERED >/dev/console
+ grep -aq 'mediatek,evb6890v1_64_cpe_nand' /sys/firmware/devicetree/base/compatible || return 0
+ insmod /lib/q10/q10_pmt_store.ko || return 0
+ insmod /lib/q10/q10_nandx_store.ko || return 0
+ # No arming or UBI attach for a vendor/blank/unrecognized user_data partition.
+ if ! /usr/sbin/q10-ubi inspect /dev/mtd45; then
+  echo Q10_PERSIST_NOT_INITIALIZED_RAM_FALLBACK >/dev/console
+  return 0
+ fi
+ echo 1 >/sys/bus/platform/devices/11005000.nfi/store_armed || return 0
+ /usr/sbin/q10-ubi attach /dev/mtd45 || {
+  echo 0 >/sys/bus/platform/devices/11005000.nfi/store_armed
+  return 0
+ }
+ mkdir -p /overlay
+ if ! mount -t ubifs ubi0:q10_overlay /overlay; then
+  /usr/sbin/q10-ubi detach /dev/mtd45 && echo 0 >/sys/bus/platform/devices/11005000.nfi/store_armed
+  echo Q10_PERSIST_MOUNT_FAILED >/dev/console
+  return 0
+ fi
+ mkdir -p /overlay/upper /overlay/work /rom
+ if fopivot /overlay/upper /overlay/work /rom; then
+  mkdir -p /tmp/q10
+  echo ubi0:q10_overlay >/tmp/q10/persistent
+  echo Q10_PERSISTENT_OVERLAY_MOUNTED >/dev/console
+ else
+  umount /overlay && /usr/sbin/q10-ubi detach /dev/mtd45 && echo 0 >/sys/bus/platform/devices/11005000.nfi/store_armed
+  echo Q10_PERSIST_PIVOT_FAILED >/dev/console
+ fi
+}
+boot_hook_add preinit_main q10_mount_persistent
+boot_hook_add initramfs q10_mount_persistent

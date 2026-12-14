@@ -1,0 +1,21 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Exercises the real diagnostic userspace; only /tmp is written.
+set -eu
+[ "$(uname -m)" = aarch64 ]
+[ "$(cat /sys/devices/system/cpu/online)" = 0-3 ]
+grep -q ' /proc proc ' /proc/mounts
+grep -q ' /sys sysfs ' /proc/mounts
+grep -q ' /dev devtmpfs ' /proc/mounts
+grep -q ' /tmp tmpfs ' /proc/mounts
+[ -c /dev/console ]
+printf 'q10-ramdiag-temporary-file\n' > /tmp/selftest.txt
+[ "$(cat /tmp/selftest.txt)" = q10-ramdiag-temporary-file ]
+sha256sum /tmp/selftest.txt
+[ ! -e /dev/mtd0 ]
+[ ! -e /dev/ubiblock0_0 ]
+[ ! -e /dev/mmcblk0 ]
+[ ! -e /sys/class/net ]
+q10-report > /tmp/selftest-report.txt
+grep -q 'Diagnostic report end' /tmp/selftest-report.txt
+echo Q10_RAMDIAG_SELFTEST_PASS

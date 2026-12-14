@@ -1,0 +1,14 @@
+# Local evidence may contain device identities/calibration; never publish it.
+evidence/
+rootfs/
+device-tree/
+tools/
+reference/
+downloads/
+build/
+out/
+__pycache__/
+*.tar
+*.tar.gz
+*.log
+port/*.dtb

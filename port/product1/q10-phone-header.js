@@ -1,0 +1,26 @@
+'use strict';
+'require baseclass';
+'require rpc';
+'require poll';
+var phone=rpc.declare({object:'q10',method:'phone',expect:{}});
+function svg(paths){var root=document.createElementNS('http://www.w3.org/2000/svg','svg');root.setAttribute('viewBox','0 0 24 24');root.setAttribute('width','19');root.setAttribute('height','19');root.setAttribute('fill','none');root.setAttribute('stroke','currentColor');root.setAttribute('stroke-width','1.7');root.setAttribute('aria-hidden','true');paths.forEach(function(p){var node=document.createElementNS(root.namespaceURI,p[0]);Object.keys(p[1]).forEach(function(k){node.setAttribute(k,p[1][k]);});root.appendChild(node);});return root;}
+function start(){
+ var target=document.getElementById('indicators');if(!target||document.getElementById('q10-phone-header'))return;
+ var style=E('style',{},'#q10-phone-header{display:inline-flex;align-items:center;gap:6px;margin-right:9px;white-space:nowrap}#q10-phone-header a{display:inline-flex;align-items:center;gap:6px;padding:4px 8px;border:1px solid currentColor;border-radius:7px;color:inherit;font-size:12px;line-height:20px;text-decoration:none;background:transparent;font-variant-numeric:tabular-nums}#q10-phone-header a:hover{background:rgba(128,128,128,.15)}#q10-phone-header .q10-bars{height:14px;display:inline-flex;align-items:flex-end;gap:2px}#q10-phone-header .q10-bars i{display:block;width:3px;border-radius:1px;background:currentColor}#q10-phone-header .q10-dot{width:6px;height:6px;border-radius:50%;background:#999}@media(max-width:750px){#q10-phone-header{gap:3px;margin-right:4px}#q10-phone-header a{padding:3px 5px;gap:3px}#q10-phone-header .q10-rsrp{display:none}}');document.head.appendChild(style);
+ var rat=E('span',{},'—'),signal=E('span',{class:'q10-rsrp'},'—'),bars=E('span',{class:'q10-bars'},[4,7,10,14].map(function(h){return E('i',{style:'height:'+h+'px;opacity:.2'});}));
+ var dot=E('i',{class:'q10-dot'}),imsText=E('span',{},'IMS —');
+ var batteryFill=['rect',{x:4,y:8,width:0,height:8,rx:1,fill:'currentColor',stroke:'none'}];
+ var battery=svg([['rect',{x:2,y:6,width:18,height:12,rx:2}],['path',{d:'M22 10v4'}],batteryFill]),percent=E('span',{},'—%');
+ var radioLink=E('a',{href:L.url('admin/status/q10'),title:'蜂窝网络状态'},[rat,bars,signal]);
+ var imsLink=E('a',{href:L.url('admin/status/q10'),title:'IMS 注册状态'},[dot,imsText]);
+ var batteryLink=E('a',{href:L.url('admin/status/overview'),title:'电池电量（根据电压估算）'},[battery,percent]);
+ var root=E('div',{id:'q10-phone-header','aria-label':'设备状态'},[radioLink,imsLink,E('a',{href:L.url('admin/services/q10-sms'),title:'短信收发'},[svg([['rect',{x:2,y:4,width:20,height:16,rx:2}],['path',{d:'m3 6 9 7 9-7'}]]),E('span',{},'短信')]),batteryLink]);
+ target.parentNode.insertBefore(root,target);
+ function update(s){var level=typeof s.rsrp==='number'?Math.max(0,Math.min(4,Math.ceil((s.rsrp+125)/10))):0;rat.textContent=s.technology||'—';signal.textContent=typeof s.rsrp==='number'?s.rsrp.toFixed(1)+' dBm':'—';Array.from(bars.children).forEach(function(b,i){b.style.opacity=i<level?'1':'.2';});
+  var ims=s.ims||{};dot.style.background=ims.registered?'#42b983':'#e6a23c';imsText.textContent=ims.registered?(ims.voice?'IMS 语音':'IMS 短信'):'IMS 未注册';
+  var b=s.battery||{};percent.textContent=b.available?((b.charging?'⚡ ':'')+b.percent+'%'):'—%';battery.lastChild.setAttribute('width',b.available?Math.max(0,Math.min(14,b.percent*14/100)):0);batteryLink.title=b.available?(b.voltage_v.toFixed(3)+' V；电量为电压估算值'):'等待电池读数';
+ }
+ poll.add(function(){return phone().then(update).catch(function(){root.title='状态读取暂不可用';});},10);phone().then(update).catch(function(){});
+}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',start);else start();
+return baseclass.extend({});

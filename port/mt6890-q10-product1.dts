@@ -1,0 +1,6 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6890-q10-openwrt-repart1.dts"
+/ {
+ model = "COMPAL CAT Q10";
+ q10_cpu_clock { compatible = "compal,q10-cpu-clock"; clocks = <&apmixedsys 0>; };
+};

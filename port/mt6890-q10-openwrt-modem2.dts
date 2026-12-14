@@ -1,0 +1,2 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6890-q10-openwrt-modem1.dts"

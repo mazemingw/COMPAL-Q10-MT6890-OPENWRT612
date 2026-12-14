@@ -1,0 +1,27 @@
+#!/bin/sh
+# Boot the private modem userspace once; netifd owns all network configuration.
+set -eu
+umask 077
+mkdir -p /tmp/q10
+exec >>/tmp/q10/autostart.log 2>&1
+echo bootstrapping >/tmp/q10/state
+q10-usb-up || true
+iw reg reload 2>/dev/null || true
+iw reg set CN || true
+[ ! -e /tmp/q10-cell ]
+sha256sum -c /etc/q10/payload.SHA256SUMS
+tar -xzf /lib/q10/q10-cell-private.tar.gz -C /tmp
+q10-modem-ram-setup
+q10-modem-devices-bind
+q10-modem-pmic-probe
+set -- /sys/bus/spmi/devices/*/q10_rf/status
+[ "$#" = 1 ]
+echo 1 >"${1%status}apply"
+q10-modem-ram-start
+R=/tmp/q10-cell/root
+setsid chroot "$R" /usr/bin/mtk_netagent </dev/null >/tmp/q10-mtk_netagent.log 2>&1 &
+setsid chroot "$R" /usr/bin/crid </dev/null >/tmp/q10-crid.log 2>&1 &
+echo modem-ready >/tmp/q10/state
+q10-control restore </dev/null || logger -t q10 'Saved radio control could not be restored'
+ifup cellular
+echo Q10_PRODUCT1_MODEM_READY >/dev/console

@@ -1,0 +1,10 @@
+#!/bin/sh
+# Re-registering radio controls can invalidate the PDP context behind netifd.
+# Coalesce rapid UI changes, then rebuild the native cellular/cellular6 link.
+mkdir -p /var/lock /tmp/q10
+exec 9>/var/lock/q10-control-redial.lock
+flock -n 9 || exit 0
+sleep 2
+ifdown cellular
+sleep 2
+ifup cellular

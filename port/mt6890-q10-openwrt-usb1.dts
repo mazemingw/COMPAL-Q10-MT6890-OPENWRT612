@@ -1,0 +1,49 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* USB2 device-only bring-up. MTU3 is a manually loaded module.
+ * Addresses, IRQ and clock IDs are from the original Q10 DT.
+ * PMIC and USB power-domain control are not yet ported: the read-only SPM
+ * guard must confirm both domains are already on before loading MTU3.
+ */
+#include "mt6890-q10-nand-probe-v5.dts"
+/ {
+	q10_efuse: efuse@11ec0000 {
+		compatible = "mediatek,mt6890-efuse", "mediatek,mt8173-efuse";
+		reg = <0 0x11ec0000 0 0x10000>;
+		#address-cells = <1>;
+		#size-cells = <1>;
+		q10_usb_intr: usb-intr@98 {
+			reg = <0x98 4>;
+			bits = <0 5>;
+		};
+	};
+	q10_tphy: usb-phy@11e30000 {
+		compatible = "mediatek,generic-tphy-v2";
+		#address-cells = <2>;
+		#size-cells = <2>;
+		ranges;
+		q10_u2phy: usb2-phy@11e30000 {
+			reg = <0 0x11e30000 0 0x700>;
+			#phy-cells = <1>;
+			clocks = <&clk26m>;
+			clock-names = "ref";
+			mediatek,eye-vrt = <5>;
+			mediatek,eye-term = <5>;
+			nvmem-cells = <&q10_usb_intr>;
+			nvmem-cell-names = "intr";
+		};
+	};
+	q10_ssusb: usb@11201000 {
+		compatible = "mediatek,mtu3";
+		reg = <0 0x11201000 0 0x2e00>, <0 0x11203e00 0 0x100>;
+		reg-names = "mac", "ippc";
+		interrupts = <0 0x60 4>;
+		interrupt-names = "device";
+		clocks = <&infracfg_ao 132>, <&infracfg_ao 73>;
+		clock-names = "sys_ck", "ref_ck";
+		phys = <&q10_u2phy 3>;
+		dr_mode = "peripheral";
+		maximum-speed = "high-speed";
+		mediatek,u3p-dis-msk = <1>;
+		status = "okay";
+	};
+};

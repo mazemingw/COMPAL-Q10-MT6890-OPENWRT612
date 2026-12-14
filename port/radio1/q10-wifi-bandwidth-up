@@ -1,0 +1,85 @@
+#!/bin/sh
+# Manual RAM-only transition to stock Q10 radio assignment and channel widths.
+set -eu
+case "$(uname -r)" in *-q10-openwrt-radio1) ;; *) echo 'Wrong kernel'; exit 1;; esac
+T=/tmp/q10-radio-tools/usr/sbin
+for f in "$T/hostapd" "$T/hostapd_cli" "$T/iw" /tmp/q10-ap-2g.conf /tmp/q10-ap-5g.conf; do
+ [ -f "$f" ] || { echo "Missing: $f"; exit 1; }
+done
+find_owned() {
+ for p in /proc/[0-9]*; do
+  [ -r "$p/cmdline" ] || continue
+  args=$(tr '\000' ' ' <"$p/cmdline")
+  case "$args" in
+   "$T/hostapd "*"/tmp/q10-ap-$1.conf "*) echo "${p##*/}";;
+  esac
+ done
+}
+stop_owned() {
+ for b in 2g 5g; do
+  for p in $(find_owned "$b"); do
+   kill -TERM "$p"
+  done
+ done
+ for n in 1 2 3 4 5 6 7 8 9 10; do
+  [ -z "$(find_owned 2g)$(find_owned 5g)" ] && return 0
+  sleep 1
+ done
+ echo 'Owned AP processes did not exit; no new AP started.'; return 1
+}
+if [ "${1:-}" = --check ]; then
+ echo "Existing 2G process: $(find_owned 2g)"
+ echo "Existing 5G process: $(find_owned 5g)"
+ exit 0
+fi
+if [ -e /tmp/q10-bandwidth-v2-attempted ]; then
+ echo 'Already attempted; save logs before retrying.'; exit 1
+fi
+for b in 2g 5g; do
+ [ -f "/tmp/q10-ap-$b.ht20-backup" ] || cp "/tmp/q10-ap-$b.conf" "/tmp/q10-ap-$b.ht20-backup"
+ awk '!/^(interface|channel|ht_capab|ieee80211ac|ieee80211ax|vht_oper_chwidth|vht_oper_centr_freq_seg0_idx|vht_capab|he_oper_chwidth|he_oper_centr_freq_seg0_idx)=/' "/tmp/q10-ap-$b.ht20-backup" > "/tmp/q10-ap-$b.next"
+done
+cat >>/tmp/q10-ap-2g.next <<'EOF'
+interface=muap0
+channel=1
+ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+EOF
+cat >>/tmp/q10-ap-5g.next <<'EOF'
+interface=uap0
+channel=149
+ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+ieee80211ac=1
+vht_oper_chwidth=1
+vht_oper_centr_freq_seg0_idx=155
+vht_capab=[SHORT-GI-80]
+ieee80211ax=1
+he_oper_chwidth=1
+he_oper_centr_freq_seg0_idx=155
+EOF
+chmod 600 /tmp/q10-ap-2g.next /tmp/q10-ap-5g.next
+: >/tmp/q10-bandwidth-v2-attempted
+stop_owned
+start_ap() { "$T/hostapd" -B -P "/tmp/q10-ap-$1.pid" "/tmp/q10-ap-$1.conf"; }
+for b in 2g 5g; do cp "/tmp/q10-ap-$b.next" "/tmp/q10-ap-$b.conf"; done
+if start_ap 2g && start_ap 5g; then
+ sleep 2
+ if "$T/hostapd_cli" -p /tmp/q10-hostapd-2g -i muap0 status | grep -qx state=ENABLED &&
+    "$T/hostapd_cli" -p /tmp/q10-hostapd-5g -i uap0 status | grep -qx state=ENABLED; then
+  ip addr del 192.168.78.1/24 dev uap0 || true
+  ip addr del 192.168.79.1/24 dev muap0 || true
+  ip addr replace 192.168.78.1/24 dev muap0
+  ip addr replace 192.168.79.1/24 dev uap0
+  "$T/iw" dev
+  echo Q10_WIFI_WIDTH_TRANSITION_OK
+  exit 0
+ fi
+fi
+echo 'Restoring proven HT20 configuration.'
+stop_owned
+for b in 2g 5g; do cp "/tmp/q10-ap-$b.ht20-backup" "/tmp/q10-ap-$b.conf"; done
+start_ap 2g
+start_ap 5g
+ip addr replace 192.168.78.1/24 dev uap0
+ip addr replace 192.168.79.1/24 dev muap0
+echo Q10_WIFI_HT20_RESTORED
+exit 1

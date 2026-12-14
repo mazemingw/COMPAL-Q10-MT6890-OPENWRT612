@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* First RAM boot: package read-only modules, but do not probe NAND yet. */
+#include "mt6890-q10-ramdiag.dts"
+/ {
+    model = "CAT Q10 (MT6890) RAM diagnostic with optional read-only NANDX";
+};
+&nfi {
+    compatible = "q10,mt6880-nfc-ro";
+    status = "disabled";
+};

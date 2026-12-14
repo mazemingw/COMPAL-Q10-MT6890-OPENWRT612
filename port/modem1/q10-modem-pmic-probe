@@ -1,0 +1,11 @@
+#!/bin/sh
+# Controller/driver load only; reads PMIC identity and fixed RF control fields.
+set -eu
+case "$(uname -r)" in *-q10-openwrt-modem3) ;; *) echo Wrong_kernel; exit 1;; esac
+(cd /lib/q10 && sha256sum -c SHA256SUMS >/tmp/q10-modem-pmic-modules.log)
+[ -d /sys/module/spmi_mtk_pmif ] || insmod /lib/q10/spmi-mtk-pmif.ko
+[ -d /sys/module/q10_rf_pmic ] || insmod /lib/q10/q10_rf_pmic.ko
+set -- /sys/bus/spmi/devices/*/q10_rf/status
+[ "$#" = 1 ] && [ -f "$1" ]
+cat "$1"
+echo Q10_MODEM_PMIC_PROBE_CAPTURED

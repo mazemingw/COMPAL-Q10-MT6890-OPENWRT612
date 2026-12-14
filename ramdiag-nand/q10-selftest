@@ -1,0 +1,23 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+set -eu
+[ "$(uname -m)" = aarch64 ]
+[ "$(uname -r)" = "$(cat /etc/q10-kernelrelease)" ]
+[ "$(cat /sys/devices/system/cpu/online)" = 0-3 ]
+grep -q ' /proc proc ' /proc/mounts
+grep -q ' /sys sysfs ' /proc/mounts
+grep -q ' /dev devtmpfs ' /proc/mounts
+grep -q ' /tmp tmpfs ' /proc/mounts
+[ -c /dev/console ]
+[ -f /lib/q10/q10_pmt_ro.ko ]
+[ -f /lib/q10/q10_nandx_ro.ko ]
+(cd /lib/q10 && sha256sum -c SHA256SUMS)
+printf 'q10-ramdiag-temporary-file\n' > /tmp/selftest.txt
+[ "$(cat /tmp/selftest.txt)" = q10-ramdiag-temporary-file ]
+[ ! -e /dev/mtd0 ]
+[ ! -e /dev/ubiblock0_0 ]
+[ ! -e /dev/mmcblk0 ]
+[ ! -e /sys/class/net ]
+q10-report > /tmp/selftest-report.txt
+grep -q 'Diagnostic report end' /tmp/selftest-report.txt
+echo Q10_RAMDIAG_SELFTEST_PASS

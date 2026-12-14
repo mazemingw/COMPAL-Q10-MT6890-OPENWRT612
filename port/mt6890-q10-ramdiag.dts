@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RAM diagnostic candidate: no storage, modem, PCIe or network drivers.
+ * This is not a packed boot image and has not been booted on Q10 hardware.
+ */
+#include "mt6890-q10.dts"
+
+/ {
+	model = "CAT Q10 (MT6890) RAM diagnostic candidate";
+	chosen {
+		bootargs = "console=ttyS0,921600n8 earlycon=uart8250,mmio32,0x11002000 rdinit=/init loglevel=8 ignore_loglevel clk_ignore_unused pd_ignore_unused log_buf_len=1M panic=0";
+	};
+	/* Both compatibles and the register range come from Q10's original DTB.
+	 * Mainline binds via mt6589-wdt. Its handling of this board is untested.
+	 * WATCHDOG_HANDLE_BOOT_ENABLED keeps an inherited watchdog serviced;
+	 * userspace does not open/start/stop /dev/watchdog in this stage.
+	 */
+	watchdog@10007000 {
+		compatible = "mediatek,mt6880-wdt", "mediatek,mt6589-wdt", "syscon", "simple-mfd";
+		reg = <0 0x10007000 0 0x1000>;
+	};
+};

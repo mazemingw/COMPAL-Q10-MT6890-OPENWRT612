@@ -1,0 +1,44 @@
+#!/bin/sh
+. /usr/share/libubox/jshn.sh
+case "$1" in
+ list) echo '{"status":{},"cpu":{},"power":{},"radio":{},"phone":{},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":"Integer","arfcn":"Integer","pci":"Integer"},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"}}';exit 0;;
+ call) method="$2";; *) exit 1;;
+esac
+case "$method" in
+ sms_inbox) exec lua /usr/lib/q10/q10-sms.lua inbox;;
+ sms_send) exec lua /usr/lib/q10/q10-sms.lua send;;
+ phone) exec /usr/sbin/q10-phone-status;;
+ cpu) exec lua /usr/lib/q10/q10-radio.lua --cpu;;
+ power) exec lua /usr/lib/q10/q10-radio.lua --power;;
+ control_status) echo '{}' | /usr/sbin/q10-control status;;
+ set_bands) /usr/sbin/q10-control bands;;
+ lock_cell) /usr/sbin/q10-control cell;;
+ reset_bands) echo '{}' | /usr/sbin/q10-control reset_bands;;
+ reset_cell) echo '{}' | /usr/sbin/q10-control reset_cell;;
+ radio) exec /usr/sbin/q10-radio-status;;
+ presets) cat /usr/share/q10/at-presets.json;;
+ status)
+  modem=$(cat /sys/kernel/ccci/boot 2>/dev/null)
+  if [ "$(printf %s "$modem" | cut -c5)" = 4 ];then
+  sim=$(q10-cell-cli --sim_get_state 2>/dev/null)
+  nw=$(q10-cell-cli --check_nw_status 2>/dev/null)
+  cops=$(q10-cell-cli --at_cmd 'AT+COPS?' 2>/dev/null)
+  signal=$(q10-cell-cli --at_cmd 'AT+CSQ' 2>/dev/null)
+  cesq=$(q10-cell-cli --at_cmd 'AT+CESQ' 2>/dev/null)
+  fi
+  cpu=$(cat /sys/bus/platform/devices/q10_cpu_clock/pll_hz 2>/dev/null)
+  json_init;json_add_string model 'COMPAL CAT Q10';json_add_string modem "$modem";json_add_string sim "$sim";json_add_string registration "$nw";json_add_string operator "$cops";json_add_string signal "$signal";json_add_string extended_signal "$cesq";json_add_string cpu_pll_hz "$cpu";json_add_string state "$(cat /tmp/q10/state 2>/dev/null)";json_add_string timezone "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  json_add_object interfaces
+  for name in usb lan cellular cellular6;do value=$(ifstatus "$name" 2>/dev/null);json_add_string "$name" "$value";done
+  json_close_object;json_dump;;
+ redial) (ifdown cellular; sleep 2; ifup cellular) >/tmp/q10/redial.log 2>&1 & echo '{"accepted":true}';;
+ at)
+  [ "$(cat /sys/kernel/ccci/boot 2>/dev/null | cut -c5)" = 4 ] || { echo '{"error":"基带未就绪"}';exit 0; }
+  read -r input;json_load "$input";json_get_var command command
+  [ "${#command}" -le 256 ] || { echo '{"error":"命令过长"}';exit 0; }
+  case "$command" in AT*|at*) ;; *) echo '{"error":"请输入 AT 命令"}';exit 0;;esac
+  printf %s "$command" | LC_ALL=C grep -q '[[:cntrl:]]' && { echo '{"error":"命令不能包含控制字符"}';exit 0; }
+  response=$(q10-cell-cli --at_cmd "$command" 2>&1);code=$?
+  json_init;json_add_int code "$code";json_add_string response "$response";json_dump;;
+ *) echo '{}';;
+esac

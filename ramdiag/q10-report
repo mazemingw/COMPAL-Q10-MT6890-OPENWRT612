@@ -1,0 +1,42 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+echo '=== Kernel and command line ==='
+uname -a
+cat /proc/cmdline
+echo '=== CPUs and RAM ==='
+cat /sys/devices/system/cpu/online
+cat /proc/meminfo
+echo '=== Kernel address map ==='
+cat /proc/iomem
+echo '=== Mounts ==='
+cat /proc/mounts
+echo '=== Hardware model ==='
+if [ -r /sys/firmware/devicetree/base/model ]; then
+	tr '\000' '\n' < /sys/firmware/devicetree/base/model
+fi
+echo '=== Memory nodes ==='
+for d in /sys/firmware/devicetree/base/memory*; do
+	[ -r "$d/reg" ] || continue
+	echo "$d"
+	hexdump -C "$d/reg"
+done
+echo '=== Reserved memory nodes ==='
+for d in /sys/firmware/devicetree/base/reserved-memory/*; do
+	[ -d "$d" ] || continue
+	echo "$d"
+	for p in reg size alignment; do
+		[ -r "$d/$p" ] && { echo "$p"; hexdump -C "$d/$p"; }
+	done
+done
+echo '=== Watchdog status (sysfs reads only) ==='
+for d in /sys/class/watchdog/watchdog*; do
+	[ -d "$d" ] || continue
+	for p in identity state status timeout nowayout bootstatus; do
+		[ -r "$d/$p" ] && { echo "$d/$p"; cat "$d/$p"; }
+	done
+done
+echo '=== Interrupts ==='
+cat /proc/interrupts
+echo '=== Flash devices (none expected in this stage) ==='
+ls /dev/mtd* /dev/ubi* /dev/mmc* 2>/dev/null || :
+echo '=== Diagnostic report end ==='

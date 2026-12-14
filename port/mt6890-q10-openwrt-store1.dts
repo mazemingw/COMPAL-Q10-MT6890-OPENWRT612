@@ -1,0 +1,3 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6890-q10-openwrt-modem3.dts"
+&nfi { compatible = "q10,mt6880-nfc-store", "q10,mt6880-nfc-ro"; };

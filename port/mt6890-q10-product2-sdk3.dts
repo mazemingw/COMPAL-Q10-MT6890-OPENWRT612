@@ -1,0 +1,23 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* Fixed v1 flash layout, MT6890 v2 I2C and stock USB SuperSpeed PHY. */
+#include "mt6890-q10-product2.dts"
+&q10_efuse {
+ q10_u3_intr: usb3-intr@9c { reg=<0x9c 4>; bits=<8 5>; };
+ q10_u3_rx: usb3-rx-imp@9c { reg=<0x9c 4>; bits=<0 4>; };
+ q10_u3_tx: usb3-tx-imp@9c { reg=<0x9c 4>; bits=<4 4>; };
+};
+&q10_tphy {
+ q10_u3phy: usb3-phy@11e30700 {
+  reg=<0 0x11e30700 0 0x900>;
+  #phy-cells=<1>;
+  clocks=<&clk26m>;clock-names="ref";
+  nvmem-cells=<&q10_u3_intr>,<&q10_u3_rx>,<&q10_u3_tx>;
+  nvmem-cell-names="intr","rx_imp","tx_imp";
+ };
+};
+&q10_ssusb {
+ phys=<&q10_u2phy 3>,<&q10_u3phy 4>;
+ maximum-speed="super-speed";
+ mediatek,u3p-dis-msk=<0>;
+ mediatek,usb3-drd;
+};

@@ -1,0 +1,247 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* CAT Q10: compile-only first stage; not a flashable/boot-validated DTS.
+ * Data: q10-stock.dtb, cross-checked with q10-running.dtb.
+ * Clock/pinctrl bindings: dpusta/telstra-5g-modem-2, pinned in reference.json.
+ * NAND remains disabled until NANDX/ECC/PMT are ported and verified.
+ * LK runtime reservation insertion and watchdog handling are still unverified.
+ */
+/dts-v1/;
+
+/ {
+	model = "CAT Q10 (MT6890) compile baseline";
+	compatible = "mediatek,evb6890v1_64_cpe_nand", "mediatek,mt6890";
+	#address-cells = <2>;
+	#size-cells = <2>;
+	interrupt-parent = <&gic>;
+
+	aliases { serial0 = &uart0; };
+	chosen {
+		stdout-path = "serial0:921600n8";
+		bootargs = "console=ttyS0,921600n1 earlycon=uart8250,mmio32,0x11002000 rdinit=/init loglevel=8 clk_ignore_unused pd_ignore_unused";
+	};
+
+	cpus {
+		#address-cells = <1>;
+		#size-cells = <0>;
+		cpu@0 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x0>;
+			enable-method = "psci";
+			clock-frequency = <0x65633340>;
+		};
+		cpu@100 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x100>;
+			enable-method = "psci";
+			clock-frequency = <0x65633340>;
+		};
+		cpu@200 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x200>;
+			enable-method = "psci";
+			clock-frequency = <0x65633340>;
+		};
+		cpu@300 {
+			device_type = "cpu";
+			compatible = "arm,cortex-a55";
+			reg = <0x300>;
+			enable-method = "psci";
+			clock-frequency = <0x65633340>;
+		};
+	};
+
+	psci {
+		compatible = "arm,psci-0.2";
+		method = "smc";
+	};
+
+	/* LK changes /memory in the stock FDT; verify its fixup for this renamed node.
+	 * The default below retains stock usable range, not a guessed total RAM size. */
+	memory@40000000 {
+		device_type = "memory";
+		reg = <0x0 0x40000000 0x0 0x3e605000>;
+	};
+
+	reserved-memory {
+		#address-cells = <0x2>;
+		#size-cells = <0x2>;
+		ranges;
+		reserve-memory-medmcu_share {
+			compatible = "mediatek,reserve-memory-medmcu_share";
+			no-map;
+			size = <0x0 0x328700>;
+			alignment = <0x0 0x1000000>;
+			alloc-ranges = <0x0 0x60000000 0x0 0x10000000>;
+		};
+		gps-reserve-memory {
+			compatible = "mediatek,gps-reserve-memory";
+			no-map;
+			size = <0x0 0x60000>;
+			alignment = <0x0 0x10000>;
+			alloc-ranges = <0x0 0x40000000 0x0 0x80000000>;
+		};
+		reserve-memory-mcupm_share {
+			compatible = "mediatek,reserve-memory-mcupm_share";
+			no-map;
+			status = "okay";
+			size = <0x0 0x210000>;
+			alignment = <0x0 0x10000>;
+			alloc-ranges = <0x0 0x40000000 0x0 0x60000000>;
+		};
+		reserve-memory-sspm_share {
+			compatible = "mediatek,reserve-memory-sspm_share";
+			no-map;
+			status = "okay";
+			size = <0x0 0x210000>;
+			alignment = <0x0 0x10000>;
+			alloc-ranges = <0x0 0x40000000 0x0 0x60000000>;
+		};
+		wocpu0_emi@50000000 {
+			compatible = "mediatek,wocpu0_emi";
+			no-map;
+			reg = <0x0 0x50000000 0x0 0x80000>;
+			shared = <0x0>;
+		};
+		wocpu1_emi@50040000 {
+			compatible = "mediatek,wocpu1_emi";
+			no-map;
+			reg = <0x0 0x50080000 0x0 0x80000>;
+			shared = <0x0>;
+		};
+		wocpu_data@50100000 {
+			compatible = "mediatek,wocpu_data";
+			no-map;
+			reg = <0x0 0x50100000 0x0 0x180000>;
+			shared = <0x1>;
+		};
+	};
+
+	timer {
+		compatible = "arm,armv8-timer";
+		interrupts = <0x1 0xd 0x4 0x1 0xe 0x4 0x1 0xb 0x4 0x1 0xa 0x4>;
+		clock-frequency = <0xc65d40>;
+	};
+
+	gic: interrupt-controller@c000000 {
+		compatible = "arm,gic-v3";
+		#interrupt-cells = <0x3>;
+		#address-cells = <0x2>;
+		#size-cells = <0x2>;
+		#redistributor-regions = <0x1>;
+		interrupt-parent = <&gic>;
+		interrupt-controller;
+		reg = <0x0 0xc000000 0x0 0x40000 0x0 0xc040000 0x0 0x200000>;
+		interrupts = <0x1 0x9 0x4>;
+	};
+
+	clocks {
+		clk_null {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0x0>;
+		};
+		clk10m {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0x989680>;
+		};
+		clk26m: clk26m {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0x18cba80>;
+		};
+		clk12m {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0xb71b00>;
+		};
+		clk32k {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0x7d00>;
+		};
+		clk13m {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0xc65d40>;
+		};
+		ulposc {
+			compatible = "fixed-clock";
+			#clock-cells = <0x0>;
+			clock-frequency = <0xf7f4900>;
+		};
+	};
+
+	topckgen: topckgen@10000000 {
+		compatible = "mediatek,mt6890-topckgen", "mediatek,topckgen", "syscon";
+		reg = <0x0 0x10000000 0x0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	infracfg_ao: infracfg_ao@10001000 {
+		compatible = "mediatek,mt6890-infracfg_ao", "mediatek,infracfg_ao", "syscon";
+		reg = <0x0 0x10001000 0x0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	pericfg: pericfg@10003000 {
+		compatible = "mediatek,mt6890-pericfg", "syscon";
+		reg = <0x0 0x10003000 0x0 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	apmixedsys: apmixed@1000c000 {
+		compatible = "mediatek,mt6890-apmixedsys", "mediatek,apmixed", "syscon";
+		reg = <0x0 0x1000c000 0x0 0xe00>;
+		#clock-cells = <1>;
+	};
+
+	pio: pinctrl@10005000 {
+		compatible = "mediatek,mt6880-pinctrl";
+		reg = <0x0 0x10005000 0x0 0x1000 0x0 0x11c10000 0x0 0x1000 0x0 0x11c20000 0x0 0x1000 0x0 0x11d00000 0x0 0x1000 0x0 0x11d10000 0x0 0x1000 0x0 0x11d20000 0x0 0x1000 0x0 0x11e00000 0x0 0x1000 0x0 0x11f00000 0x0 0x1000 0x0 0x1000b000 0x0 0x1000>;
+		reg-names = "gpio", "iocfg_rm", "iocfg_rb", "iocfg_bl", "iocfg_bm", "iocfg_br", "iocfg_lt", "iocfg_tl", "eint";
+		gpio-controller;
+		#gpio-cells = <0x2>;
+		gpio-ranges = <&pio 0 0 0xeb>;
+		interrupt-controller;
+		#interrupt-cells = <0x2>;
+		interrupts = <0x0 0xd4 0x4>;
+		interrupt-parent = <&gic>;
+		#address-cells = <0>;
+		nand_pins: nandcdefault {
+			pins0 {
+				pinmux = <0xd701 0xd801 0xd901 0xda01 0xdb01 0xdc01 0xdd01 0xde01 0xe401 0xe501>;
+				drive-strength = <0x4>;
+				bias-pull-down;
+			};
+			pins1 {
+				pinmux = <0xdf01 0xe001 0xe101 0xe201 0xe301>;
+				drive-strength = <0x4>;
+				bias-pull-up;
+			};
+		};
+	};
+
+	uart0: serial@11002000 {
+		compatible = "mediatek,mt6873-uart", "mediatek,mt6577-uart";
+		reg = <0x0 0x11002000 0x0 0x1000>;
+		interrupts = <0x0 0x6d 0x4>;
+		clocks = <&clk26m>, <&infracfg_ao 23>;
+		clock-names = "baud", "bus";
+	};
+
+	/* Original NANDX v2 binding; 6.12 has no mt6880-nfc match. */
+	nfi: nfi@11005000 {
+		compatible = "mediatek,mt6880-nfc";
+		reg = <0x0 0x11005000 0x0 0x1000 0x0 0x11006000 0x0 0x1000>;
+		interrupts = <0x0 0xc4 0x4 0x0 0xc5 0x4>;
+		status = "disabled";
+		pinctrl-names = "default";
+		pinctrl-0 = <&nand_pins>;
+		clocks = <&topckgen 84>, <&topckgen 33>, <&topckgen 20>, <&topckgen 16>, <&topckgen 38>, <&topckgen 7>, <&topckgen 29>, <&topckgen 15>, <&topckgen 200>, <&infracfg_ao 120>, <&infracfg_ao 118>;
+		clock-names = "nfi_parent_26m", "nfi_parent124.8m", "nfi_parent78m", "nfi_parent91m", "nfi_parent104m", "nfi_parent136.5m", "nfi_parent156m", "nfi_parent182m", "nfi_clk_sel", "dma_cg", "nfi_cg";
+	};
+};

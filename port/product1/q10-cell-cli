@@ -1,0 +1,8 @@
+#!/bin/sh
+# Exact argument forwarding to the isolated vendor client, without shell eval.
+R=/tmp/q10-cell/root
+[ -x "$R/usr/bin/mipc_wan_cli" ] || { echo Modem_userspace_not_ready >&2;exit 1; }
+mkdir -p /var/lock
+limit=${Q10_MIPC_TIMEOUT:-15}
+case "$limit" in 3|5|10|15|30) ;; *) limit=15;;esac
+exec flock -w 20 /var/lock/q10-mipc.lock timeout "$limit" chroot "$R" /usr/bin/mipc_wan_cli "$@"

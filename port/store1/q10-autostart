@@ -1,0 +1,69 @@
+#!/bin/sh
+# One bootstrap per boot; never formats storage, reboots or cycles an active MD.
+set -eu
+umask 077
+grep -aq 'mediatek,evb6890v1_64_cpe_nand' /sys/firmware/devicetree/base/compatible || exit 0
+mkdir -p /tmp/q10
+exec >>/tmp/q10/autostart.log 2>&1
+echo bootstrapping >/tmp/q10/state
+q10-usb-up || true
+[ ! -e /tmp/q10-cell ]
+sha256sum -c /etc/q10/payload.SHA256SUMS
+tar -xzf /lib/q10/q10-cell-private.tar.gz -C /tmp
+q10-modem-ram-setup
+q10-modem-devices-bind
+q10-modem-pmic-probe
+set -- /sys/bus/spmi/devices/*/q10_rf/status
+[ "$#" = 1 ]
+echo 1 >"${1%status}apply"
+q10-modem-ram-start
+R=/tmp/q10-cell/root
+setsid chroot "$R" /usr/bin/mtk_netagent </dev/null >/tmp/q10-mtk_netagent.log 2>&1 &
+setsid chroot "$R" /usr/bin/crid </dev/null >/tmp/q10-crid.log 2>&1 &
+sleep 1
+cli() { chroot "$R" /usr/bin/mipc_wan_cli "$@"; }
+cli --cei_init_ril_db
+APN=$(uci -q get q10_cell.main.apn)
+[ "$APN" = cbnet ]
+cli --check_ia "$APN" 21 3 3 '' '' 0
+cli --nw_radio_state_set 1
+n=0
+while :; do
+ [ "$(cat /sys/kernel/ccci/boot | cut -c5)" = 4 ]
+ nw=$(cli --check_nw_status)
+ case "$nw" in *MIPC_NW_REGISTER_STATE_HOME*) break;; esac
+ n=$((n+1));[ "$n" -le 40 ] || exit 1;sleep 3
+done
+uci set firewall.q10_cell=zone
+uci set firewall.q10_cell.name=q10_cell
+uci set firewall.q10_cell.input=REJECT
+uci set firewall.q10_cell.output=ACCEPT
+uci set firewall.q10_cell.forward=REJECT
+uci set firewall.q10_cell.masq=1
+uci set firewall.q10_cell.mtu_fix=1
+uci -q delete firewall.q10_cell.device || true
+for n in $(seq 0 20);do uci add_list firewall.q10_cell.device="ccmni$n";done
+fw4 check
+/etc/init.d/firewall reload
+cli --data_call_act '{"apn":"cbnet","ip_type":3,"roaming_type":3,"auth_type":0,"user":"","password":"","mtu":1500,"mode":1,"interface":"wan","nw_status":"MIPC_NW_REGISTER_STATE_HOME"}' >/tmp/q10/data-call.json
+jsonfilter -i /tmp/q10/data-call.json -e '@.result' | grep -qx 0
+IFACE=$(jsonfilter -i /tmp/q10/data-call.json -e '@.ifname')
+ADDR=$(jsonfilter -i /tmp/q10/data-call.json -e '@.v4_addr')
+MASK=$(jsonfilter -i /tmp/q10/data-call.json -e '@.v4_mask')
+MTU=$(jsonfilter -i /tmp/q10/data-call.json -e '@.v4_mtu')
+case "$IFACE" in ccmni[0-9]|ccmni1[0-9]|ccmni20) ;; *) exit 1;; esac
+case "$MASK" in [0-9]|[12][0-9]|3[0-2]) ;; *) exit 1;; esac
+case "$MTU" in 1[2-5][0-9][0-9]) ;; *) MTU=1500;; esac
+ip link set dev "$IFACE" mtu "$MTU" up
+ip addr replace "$ADDR/$MASK" dev "$IFACE"
+ip route replace default dev "$IFACE"
+Q10_WIFI_PASSWORD=$(uci -q get q10_wifi.main.key)
+Q10_DNS1=$(jsonfilter -i /tmp/q10/data-call.json -e '@.v4_dns1')
+Q10_DNS2=$(jsonfilter -i /tmp/q10/data-call.json -e '@.v4_dns2')
+export Q10_WIFI_PASSWORD Q10_DNS1 Q10_DNS2
+q10-wifi-cell-up
+echo ready >/tmp/q10/state
+echo Q10_AUTOSTART_COMPLETE >/dev/console
+while sleep 30;do
+ [ "$(cat /sys/kernel/ccci/boot | cut -c5)" = 4 ] || echo modem-degraded >/tmp/q10/state
+done

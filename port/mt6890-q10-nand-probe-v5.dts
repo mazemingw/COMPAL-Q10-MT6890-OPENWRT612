@@ -1,0 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* NFI is available; probe occurs only after manual read-only module load. */
+#include "mt6890-q10-nand-ramdiag-lkfix-v3.dts"
+&nfi { status = "okay"; };

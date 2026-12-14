@@ -1,0 +1,11 @@
+#!/bin/sh
+# Restore IMS capability; leave operator APN provisioning to the modem.
+# Never dials or sends a message automatically.
+set -eu
+R=/tmp/q10-cell/root
+mkdir -p "$R/usr/libexec/q10"
+cp /lib/q10/q10-sms "$R/usr/libexec/q10/sms"
+chmod 755 "$R/usr/libexec/q10/sms"
+q10-cell-cli --ims_set_config 3
+q10-cell-cli --at_cmd 'AT+CIREG=2' --at_cmd 'AT+EIMSCFG=1,0,0,0,1,1'
+q10-cell-cli --ims_get_status

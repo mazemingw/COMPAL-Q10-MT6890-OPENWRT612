@@ -1,0 +1,3 @@
+#!/bin/sh
+printf '%s %s\n' "$(date -u +%s)" "$*" >>/tmp/q10-ipv6-events
+for n in ADDRESSES RA_ADDRESSES PREFIXES RA_ROUTES RDNSS RA_DNS;do printenv "$n" >>/tmp/q10-ipv6-events;done

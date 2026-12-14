@@ -1,0 +1,14 @@
+// SPDX-License-Identifier: GPL-2.0-only
+#include "mt6890-q10-openwrt-modem2.dts"
+/ {
+ spmi@10026000 {
+  compatible = "compal,q10-mt6330-pmif", "mediatek,mt8195-spmi";
+  reg = <0 0x10026000 0 0x8f0>, <0 0x10029000 0 0x110>;
+  reg-names = "pmif", "spmimst";
+  clocks = <&infracfg_ao 2>, <&infracfg_ao 1>, <&topckgen 191>;
+  clock-names = "pmif_sys_ck", "pmif_tmr_ck", "spmimst_clk_mux";
+  #address-cells = <2>;
+  #size-cells = <0>;
+  pmic@4 { compatible = "compal,q10-mt6330-rf"; reg = <4 0>; };
+ };
+};

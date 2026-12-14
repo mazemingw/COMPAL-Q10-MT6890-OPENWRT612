@@ -1,0 +1,48 @@
+#!/bin/sh
+set -eu
+case "$(uname -r)" in *-q10-openwrt-product2) ;; *) echo 'Wrong kernel version';exit 1;;esac
+if [ ! -d /sys/module/q10_usb_guard ];then insmod /lib/q10/q10_usb_guard.ko;fi
+if [ ! -d /sys/module/mtu3 ] && [ ! -d /sys/module/q10_tphy_sdk ] && [ -f /lib/q10/q10_tphy_sdk.ko ];then
+ for link in /sys/bus/platform/devices/*11e30000*/driver;do
+  [ -L "$link" ] || continue
+  if [ "$(basename "$(readlink "$link")")" = mtk-tphy ];then
+   dev=${link%/driver};echo "${dev##*/}" >/sys/bus/platform/drivers/mtk-tphy/unbind
+  fi
+ done
+ insmod /lib/q10/q10_tphy_sdk.ko
+fi
+if [ ! -d /sys/module/mtu3 ];then
+ if [ -e /etc/q10/usb2-recovery ];then insmod /lib/q10/mtu3.ko q10_usb2=1;else insmod /lib/q10/mtu3.ko;fi
+fi
+n=0
+while [ "$n" -lt 8 ] && [ -z "$(ls /sys/class/udc)" ];do sleep 1;n=$((n+1));done
+if [ -z "$(ls /sys/class/udc)" ];then
+ logger -t q10 'SuperSpeed controller failed; retrying with USB2 recovery'
+ rmmod mtu3
+ insmod /lib/q10/mtu3.ko q10_usb2=1
+ sleep 2
+fi
+udc=$(ls /sys/class/udc | head -n 1)
+[ -n "$udc" ] || { echo 'USB controller unavailable';exit 1; }
+q10-usb-config "$udc"
+# A registered UDC does not prove that the host enumerated the device. The
+# failed USB3 trial had a UDC throughout, so the old no-UDC check never ran.
+[ "$(cat /sys/module/mtu3/parameters/q10_usb2)" != Y ] || exit 0
+n=0
+while [ "$n" -lt 15 ];do
+ case "$(cat "/sys/class/udc/$udc/state" 2>/dev/null)" in configured) exit 0;;esac
+ sleep 1;n=$((n+1))
+done
+logger -t q10 'USB host did not enumerate; restoring USB2 RNDIS'
+g=/sys/kernel/config/usb_gadget/q10
+echo '' >"$g/UDC"
+rmmod mtu3
+echo 0x0200 >"$g/bcdUSB"
+[ ! -e "$g/max_speed" ] || echo high-speed >"$g/max_speed"
+insmod /lib/q10/mtu3.ko q10_usb2=1
+n=0
+while [ "$n" -lt 5 ] && [ -z "$(ls /sys/class/udc)" ];do sleep 1;n=$((n+1));done
+udc=$(ls /sys/class/udc | head -n 1)
+[ -n "$udc" ] || { echo 'USB2 controller unavailable';exit 1; }
+echo "$udc" >"$g/UDC"
+echo Q10_USB2_RECOVERY_BOUND
