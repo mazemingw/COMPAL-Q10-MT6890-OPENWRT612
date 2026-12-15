@@ -1,0 +1,34 @@
+#!/bin/sh
+. /usr/share/libubox/jshn.sh
+json_init
+mode=$(uci -q get q10usb.main.mode || echo rndis)
+json_add_string saved "$mode"
+current=host
+for f in /sys/kernel/config/usb_gadget/q10/configs/c.1/*.usb0; do
+ if [ -L "$f" ];then current=$(basename "$f" .usb0);break;fi
+done
+if [ "$current" = host ] && [ ! -d /sys/module/xhci_mtk_hcd ];then current=offline;fi
+json_add_string mode "$current"
+json_add_string usb_speed "$(cat /sys/class/udc/*/current_speed 2>/dev/null)"
+json_add_string state "$(cat /sys/class/udc/*/state 2>/dev/null)"
+json_add_array ports
+for d in /sys/class/net/*; do
+ [ -L "$d/device/driver" ] || continue
+ name=$(basename "$d")
+ path=$(readlink -f "$d/device") || continue
+ case "$path" in */usb[0-9]*/*) ;; *) continue;; esac
+ json_add_object ''
+ json_add_string name "$name"
+ json_add_string driver "$(basename "$(readlink "$d/device/driver")")"
+ json_add_string link "$(cat "$d/carrier" 2>/dev/null)"
+ json_add_string speed "$(cat "$d/speed" 2>/dev/null)"
+ json_add_string bus "$(cat "$d/device/../speed" 2>/dev/null)"
+ json_close_object
+done
+json_close_array
+if [ -r /proc/net/nf_conntrack ];then
+ nums=$(awk '/\[HW_OFFLOAD\]/{h++;next}/\[OFFLOAD\]/{s++}END{print s+0,h+0}' /proc/net/nf_conntrack)
+ json_add_int sw "$(echo "$nums" | cut -d' ' -f1)"
+ json_add_int hw "$(echo "$nums" | cut -d' ' -f2)"
+fi
+json_dump

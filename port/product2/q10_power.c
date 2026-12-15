@@ -9,7 +9,7 @@
 #include <linux/delay.h>
 #include <linux/power_supply.h>
 #include <linux/jiffies.h>
-struct q10_power {struct i2c_client *client;struct mutex lock;unsigned long sampled;int vbat,vbus,ibus,ibat,junction,status,error;};
+struct q10_power {struct i2c_client *client;struct mutex lock;unsigned long sampled;int vbat,vbus,ibus,ibat,junction,status,ts_raw,ntc_mc,error;};
 static int rd(struct q10_power *q,u8 reg){return i2c_smbus_read_byte_data(q->client,reg);}
 static int adc(struct q10_power *q,int channel)
 {
@@ -20,6 +20,32 @@ static int adc(struct q10_power *q,int channel)
  if(i==6)return -ETIMEDOUT;
  high=rd(q,0x44);if(high<0)return high;low=rd(q,0x45);if(low<0)return low;
  return high*256+low;
+}
+/* GLO_023.040 return_adc_to_temp_value, Image 0x82d3c4.
+ * Table at 0xe879c8, -25 ... +65 C, TS_BAT ADC scaled by 25.
+ * Reject open/short and out-of-table values instead of extrapolating.
+ */
+static const u16 ts_table[] = {
+ 6274, 6260, 6245, 6230, 6214, 6198, 6180, 6163, 6144, 6125,
+ 6105, 6084, 6063, 6041, 6018, 5995, 5970, 5945, 5919, 5893,
+ 5865, 5837, 5808, 5778, 5747, 5715, 5683, 5649, 5615, 5580,
+ 5544, 5507, 5470, 5431, 5392, 5351, 5311, 5269, 5226, 5183,
+ 5139, 5094, 5049, 5002, 4956, 4908, 4860, 4811, 4762, 4711,
+ 4661, 4610, 4559, 4507, 4455, 4402, 4349, 4296, 4242, 4188,
+ 4135, 4080, 4026, 3971, 3917, 3862, 3807, 3752, 3698, 3643,
+ 3589, 3534, 3480, 3425, 3372, 3318, 3264, 3211, 3158, 3105,
+ 3053, 3001, 2950, 2899, 2848, 2798, 2748, 2699, 2651, 2603,
+ 2555,
+};
+static int ntc_mc(int raw)
+{
+ int i, x=raw*25;
+ if(raw<0 || x>ts_table[0] || x<ts_table[ARRAY_SIZE(ts_table)-1])
+  return -999999;
+ for(i=1;i<ARRAY_SIZE(ts_table);i++)
+  if(x>=ts_table[i])
+   return (i-25)*1000-(x-ts_table[i])*1000/(ts_table[i-1]-ts_table[i]);
+ return -999999;
 }
 static int refresh(struct q10_power *q)
 {
@@ -38,6 +64,9 @@ static int refresh(struct q10_power *q)
   raw=adc(q,9);if(raw<0)return q->error=raw;q->ibat=raw*50000;
   if(ichg<=450000)q->ibat=q->ibat*57/100;else if(ichg<=850000)q->ibat=q->ibat*63/100;
  }
+ q->ts_raw=adc(q,11);
+ if(q->ts_raw>=0){msleep(35);q->ts_raw=adc(q,6);}
+ q->ntc_mc=ntc_mc(q->ts_raw);
  raw=adc(q,12);q->junction=raw<0?-10000:(raw*2-40)*10;
  q->error=0;return 0;
 }
@@ -59,6 +88,10 @@ static ssize_t telemetry_show(struct device *dev,struct device_attribute *attr,c
  struct q10_power *q=dev_get_drvdata(dev);int ret;
  mutex_lock(&q->lock);ret=refresh(q);
  if(!ret)ret=sysfs_emit(buf,"vbat_uv=%d\nvbus_uv=%d\nibus_ua=%d\nibat_ua=%d\ncharger_junction_decic=%d\nstatus=%d\n",q->vbat,q->vbus,q->ibus,q->ibat,q->junction,q->status);
+ if(ret>0){
+  ret+=sysfs_emit_at(buf,ret,"ts_bat_raw=%d\n",q->ts_raw);
+  if(q->ntc_mc>=-25000)ret+=sysfs_emit_at(buf,ret,"ntc_mc=%d\n",q->ntc_mc);
+ }
  mutex_unlock(&q->lock);return ret;
 }
 static DEVICE_ATTR_RO(telemetry);

@@ -20,3 +20,15 @@ assert(md.qos.kind=='5QI' and md.qos.class==9);close(md.qos.ambr_dl_mbps,1024);c
 local idle=r.parse({edmfapp='+EDMFAPP: 6,4,"NR PCC",41,783,504990\n+EDMFAPP: 6,4,"NR SCC 1",1,0,79,530,721824'})
 assert(idle.band_pci=='41（783）' and #idle.carriers==1)
 print('Q10_PRODUCT2_RADIO_PASS: native EDMFAPP active/inactive SCC, QoS AMBR, RSSI')
+
+local both='+C5GQOSRDP: 2,6,,,,,1000000,100000\n+C5GQOSRDP: 49,5,,,,,30000,30000'
+local net=r.parse({active_cid=2,qos=both}).qos
+assert(net.cid==2 and net.ambr_dl_mbps==1000 and net.ambr_ul_mbps==100)
+assert(not r.parse({active_cid=3,qos=both}).qos)
+assert(not r.parse({qos='+C5GQOSRDP: 49,5,,,,,30000,30000'}).qos)
+print('P12 INTERNET CID PASS')
+
+local dual=r.parse({active_cid=2,qos=both..'\n+CGEQOSRDP: 2,9,,,,,500000,50000'})
+assert(dual.qci==9 and dual.fiveqi==6 and dual.qos.ambr_dl_mbps==1000)
+assert(not r.parse({active_cid=2,qos=both}).qci)
+print('QCI/5QI dual and NR-only PASS')

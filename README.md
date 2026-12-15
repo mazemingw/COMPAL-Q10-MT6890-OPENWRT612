@@ -1,3 +1,36 @@
+# USB 3.0 修复（重点）
+
+Q10 在 USB 3 设备模式下需要让 MTU3 控制器看到有效 VBUS：原厂出货版在拉起 SuperSpeed 之前设置 `U3D_MISC_CTRL` 的 `VBUS_FRC_EN | VBUS_ON`，而 6.12 通用路径会先清掉这两位。修复只补上这一步——在 extcon 确认 USB=1 且 USB-HOST=0 时先置位、再开启 SuperSpeed，关闭时清位，其余沿用原 PHY/线/端口/RNDIS 配置。
+
+- 补丁：`port/sdk3/mtu3-q10-ss-vbus.patch`
+- 完整定位过程与实机证据：[USB3-ROOT-CAUSE.md](USB3-ROOT-CAUSE.md)
+- 该改动已并入 `ci/linux.patch` 的 `drivers/usb/mtu3/*`，重新编译即生效。实机实测热加载后约 1 秒 `configured / super-speed`，Windows 端口 19、RNDIS 77.1 通过。
+
+# 从源码编译
+
+仓库自带自包含移植补丁（`ci/linux.patch`）、内核配置（`ci/config`）与 NAND 驱动源码（`ci/nandx/`）。
+
+## 方式一：GitHub Actions（推荐）
+
+在 Actions 页选择 **build-kernel** → **Run workflow**。工作流拉取 Linux 6.12.118（固定 SHA-256 校验）、应用 `ci/linux.patch`，交叉编译 `Image` + 全部 `mt6890-q10*.dtb` + 内核内模块，产物作为 artifact 下载；推送 `v*` 标签时自动发布 Release。
+
+## 方式二：本地（Ubuntu 24.04）
+
+```sh
+sudo apt-get install -y gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev rsync device-tree-compiler
+curl -fL -o linux.tar.xz https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-6.12.118.tar.xz
+echo '08308460320e852ac0745b2be3c7ae1cd81bdad713506ed7d817ba1ec9e1a5a5  linux.tar.xz' | sha256sum -c -
+tar -xJf linux.tar.xz && cd linux-6.12.118
+git apply ../ci/linux.patch
+cp ../ci/config .config
+make ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- olddefconfig
+make -j"$(nproc)" ARCH=arm64 CROSS_COMPILE=aarch64-linux-gnu- Image dtbs modules
+```
+
+> 说明：`Image`、DTB 与内核内模块由补丁自包含，可公开编译；NXP mwifiex、NAND 及 `port/` 下各独立内核模块、OpenWrt 根镜像与签名打包仍依赖上游/私有源，未纳入本 CI。`evidence/`、`rootfs/`、厂商固件和任何设备身份/校准数据一律不入库（见 `.gitignore`）。
+
+---
+
 ## 2026-12-13 PRODUCT1 FIX2
 
 最新包 C:/q10-openwrt-product1-fix2-20261213。启用 BRIDGE_VLAN_FILTERING，修正 netifd 建桥 EOPNOTSUPP 导致的 WPA 握手失败；停止等待使用目标 BusyBox 支持的整数 sleep。QEMU 已实际创建带 netifd 所需属性的桥并检查 UP。当前设备临时采用独立双接口，用户确认两热点均能连接并上网；新包仍为正式单桥配置，首次上板手机认证待验证。更新选 boot_a、boot_b、rootfs_a，布局 v1 不变。

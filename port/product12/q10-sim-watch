@@ -1,0 +1,44 @@
+#!/bin/sh
+# Confirm two matching samples. A busy/failed MIPC command is not a removal.
+umask 077
+export Q10_MIPC_TIMEOUT=3
+mkdir -p /tmp/q10
+last=unknown
+candidate=
+sample(){
+ [ "$(cut -c5 /sys/kernel/ccci/boot 2>/dev/null)" = 4 ] || return 1
+ [ -x /tmp/q10-cell/root/usr/bin/mipc_wan_cli ] || return 1
+ s=$(q10-cell-cli --sim_get_state 2>/dev/null) || return 1
+ case "$s" in
+  *SIM_STATE_ACTIVE*|*SIM_STATE_READY*) ;;
+  *STATE_EMPTY*|*STATE_OFFEMPTY*|*ABSENT*|*NOT_INSERTED*|*NO_SIM*|*REMOVED*|*NOT_PRESENT*) echo absent;return;;
+  *) p=$(q10-cell-cli --at_cmd 'AT+CPIN?' 2>/dev/null)
+     case "$p" in *'not inserted'*|*'CME ERROR: 10'|*'CME ERROR: 10'"$(printf '\r')"*) echo absent;return;; *'CPIN: READY'*) ;; *) return 1;;esac;;
+ esac
+ id=$(q10-cell-cli --at_cmd AT+ICCID 2>/dev/null | sed -n 's/.*+ICCID: *"\{0,1\}\([0-9]\{18,22\}\).*/\1/p' | head -n 1)
+ [ -n "$id" ] || return 1
+ printf %s "$id" | sha256sum | cut -d' ' -f1
+}
+while sleep 4; do
+ next=$(sample) || { candidate=;continue; }
+ if [ "$next" != "$candidate" ];then candidate=$next;continue;fi
+ [ "$next" != "$last" ] || continue
+ if [ "$last" = unknown ] && [ "$next" != absent ];then last=$next;continue;fi
+ if [ "$next" != absent ];then
+  calls=$(q10-cell-cli --get_call_status 2>/dev/null)
+  case "$calls" in *'result:0,count:0'*) ;; *) continue;; esac
+ fi
+ last=$next
+ rm -f /tmp/q10/radio.json /tmp/q10/phone.json
+ [ "$(uci -q get network.cellular.disabled)" != 1 ] || continue
+ [ "$(uci -q get network.cellular.auto)" != 0 ] || continue
+ ifdown cellular
+ if [ "$next" = absent ];then
+  echo sim_absent > /tmp/q10/state
+  logger -t q10 'SIM removed'
+ else
+  logger -t q10 'SIM changed, reconnecting cellular'
+  sleep 2
+  ifup cellular
+ fi
+done

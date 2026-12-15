@@ -1,14 +1,28 @@
 #!/bin/sh
 . /usr/share/libubox/jshn.sh
 case "$1" in
-  list) echo '{"status":{},"cpu":{},"power":{},"radio":{},"phone":{},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":"Integer","arfcn":"Integer","pci":"Integer"},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"},"dial":{"number":"String"},"hangup":{},"call_status":{}}';exit 0;;
+  list) echo '{"status":{},"ports":{},"usb_mode":{"mode":"String"},"cpu":{},"power":{},"radio":{},"phone":{},"records":{"kind":"String","op":"String","id":0},"sms_delete":{"proofs":"String"},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":0,"arfcn":0,"pci":0},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"},"dtmf":{"key":"String"},"dial":{"number":"String"},"answer":{},"voice":{"op":"String","token":"String","pcm":"String"},"hangup":{},"call_status":{}}';exit 0;;
  call) method="$2";; *) exit 1;;
 esac
 case "$method" in
- sms_inbox) exec lua /usr/lib/q10/q10-sms.lua inbox;;
+ ports) exec /usr/sbin/q10-ports;;
+ usb_mode)
+  read -r input
+  json_load "$input" || { echo '{"error":"请求无效"}';exit 0; }
+  json_get_var mode mode
+  case "$mode" in rndis|ncm|ecm|host) ;; *) echo '{"error":"不支持此模式"}';exit 0;;esac
+  if [ -e /etc/config/q10usb ] && uci set "q10usb.main.mode=$mode" && uci commit q10usb; then
+   echo '{"ok":true}'
+  else echo '{"error":"当前固件尚不支持切换，请升级完整 PRODUCT12"}';fi;;
+ records) exec lua /usr/lib/q10/q10-history.lua records;;
+ sms_delete) exec flock -w 15 /var/lock/q10-inbox.lock lua /usr/lib/q10/q10-sms.lua remove;;
+ sms_inbox) exec flock -w 15 /var/lock/q10-inbox.lock lua /usr/lib/q10/q10-sms.lua inbox;;
  sms_send) exec lua /usr/lib/q10/q10-sms.lua send;;
  call_status) exec lua /usr/lib/q10/q10-call.lua status;;
+ dtmf) exec lua /usr/lib/q10/q10-call.lua dtmf;;
  dial) exec lua /usr/lib/q10/q10-call.lua dial;;
+ answer) exec lua /usr/lib/q10/q10-call.lua answer;;
+ voice) exec lua /usr/lib/q10/q10-voice.lua;;
  hangup) exec lua /usr/lib/q10/q10-call.lua hangup;;
   phone) exec /usr/sbin/q10-phone-status;;
  cpu) exec lua /usr/lib/q10/q10-radio.lua --cpu;;
@@ -31,6 +45,7 @@ case "$method" in
   fi
   cpu=$(cat /sys/bus/platform/devices/q10_cpu_clock/pll_hz 2>/dev/null)
   json_init;json_add_string model 'COMPAL CAT Q10';json_add_string modem "$modem";json_add_string sim "$sim";json_add_string registration "$nw";json_add_string operator "$cops";json_add_string signal "$signal";json_add_string extended_signal "$cesq";json_add_string cpu_pll_hz "$cpu";json_add_string state "$(cat /tmp/q10/state 2>/dev/null)";json_add_string timezone "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  json_add_string usb_mode "$(uci -q get q10usb.main.mode)"
   json_add_object interfaces
   for name in usb lan cellular cellular6;do value=$(ifstatus "$name" 2>/dev/null);json_add_string "$name" "$value";done
   json_close_object;json_dump;;

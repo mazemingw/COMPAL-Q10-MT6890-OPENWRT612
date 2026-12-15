@@ -15,8 +15,21 @@ function start(){
  var imsLink=E('a',{href:L.url('admin/status/q10'),title:'IMS 注册状态'},[dot,imsText]);
  var batteryLink=E('a',{href:L.url('admin/status/overview'),title:'电池电量（根据电压估算）'},[battery,percent]);
  var root=E('div',{id:'q10-phone-header','aria-label':'设备状态'},[radioLink,imsLink,E('a',{href:L.url('admin/services/q10-sms'),title:'短信收发'},[svg([['rect',{x:2,y:4,width:20,height:16,rx:2}],['path',{d:'m3 6 9 7 9-7'}]]),E('span',{},'短信')]),batteryLink]);
+ var sms=root.children[2],badge=E('span',{'class':'q10-unread','aria-live':'polite'});
+ sms.appendChild(badge);sms.style.position='relative';
+ imsLink.href=L.url('admin/services/q10-dial');imsLink.title='打开拨号盘';
+ var design=target.parentNode.matches('header > .fill > .container');
+ if(design){
+  root.classList.add('q10-design');
+  var align=function(){root.style.right=(parseFloat(getComputedStyle(target).right)||0)+target.getBoundingClientRect().width+8+'px';};
+  if(window.ResizeObserver)new ResizeObserver(align).observe(target);
+  window.addEventListener('resize',align);align();
+ }
+ style.textContent+='#q10-phone-header.q10-design{position:absolute;top:50%;transform:translateY(-50%);margin:0;z-index:1}#q10-phone-header .q10-unread{position:absolute;right:-6px;top:-8px;border-radius:12px;background:#df324d;color:white;min-width:17px;text-align:center;padding:0 4px;line-height:17px;font-size:11px;box-sizing:border-box;font-weight:700}#q10-phone-header .q10-unread:empty{display:none}@media(max-width:820px){#q10-phone-header .q10-rsrp,#q10-phone-header a:nth-child(3)>span:first-of-type{display:none}#q10-phone-header.q10-design~.brand,header>.fill>.container:has(.q10-design)>.brand{display:none!important}}@media(max-width:520px){#q10-phone-header a:nth-child(2) span,#q10-phone-header .q10-bars{display:none}#q10-phone-header a:nth-child(2):after{content:"IMS"}#q10-phone-header a{font-size:11px;padding:3px}}';
  target.parentNode.insertBefore(root,target);
- function update(s){var level=typeof s.rsrp==='number'?Math.max(0,Math.min(4,Math.ceil((s.rsrp+125)/10))):0;rat.textContent=s.technology||'—';signal.textContent=typeof s.rsrp==='number'?s.rsrp.toFixed(1)+' dBm':'—';Array.from(bars.children).forEach(function(b,i){b.style.opacity=i<level?'1':'.2';});
+ function unread(n){badge.textContent=n>0?(n>99?'99+':String(n)):'';sms.title=n==null?'短信收发':('未读短信 '+n+' 条');}
+ window.addEventListener('q10-inbox-read',function(){unread(0);});
+ function update(s){if(!s.ready)return;unread(s.unread);var level=typeof s.rsrp==='number'?Math.max(0,Math.min(4,Math.ceil((s.rsrp+125)/10))):0;rat.textContent=s.technology||'—';signal.textContent=typeof s.rsrp==='number'?s.rsrp.toFixed(1)+' dBm':'—';Array.from(bars.children).forEach(function(b,i){b.style.opacity=i<level?'1':'.2';});
   var ims=s.ims||{};dot.style.background=ims.registered?'#42b983':'#e6a23c';imsText.textContent=ims.registered?(ims.voice?'IMS 语音':'IMS 短信'):'IMS 未注册';
   var b=s.battery||{};percent.textContent=b.available?((b.charging?'⚡ ':'')+b.percent+'%'):'—%';battery.lastChild.setAttribute('width',b.available?Math.max(0,Math.min(14,b.percent*14/100)):0);batteryLink.title=b.available?(b.voltage_v.toFixed(3)+' V；电量为电压估算值'):'等待电池读数';
  }

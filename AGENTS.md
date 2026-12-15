@@ -63,3 +63,13 @@
 - SDK3 最新根已另存 out/sdk3-kernel/rootfs-sdk3-final.ubi，SHA0349fbd0…99cb555，含IMPE；上条旧rootfs-sdk3.ubi仍不可用。最终打包脚本scripts/package_sdk3.py需实机postboot证据。
 
 - 2026-12-14 最新状态以 DEVELOPMENT-BACKLOG.md 末尾为准。USB2 RNDIS/SSH77 已恢复并持久化，USB3仍未枚举；COM37是用户的MobaXterm，不抢占。电池I2C重启已验证。基带启动manifest遗漏已修正，但当前公网数据和IMS仍异常。新候选rootfs-candidate-20261214.ubi（b99e9f12…b32f100）替代以上旧final候选；尚未发布或刷入，固定布局不变。
+
+## 2026-12-15 PRODUCT10 · USB 3.0 实机打通
+原厂 4.19 出货 Image 在 USB3_EN 前对 MAC+0xc84 设置 VBUS_FRC_EN | VBUS_ON，SDK 通用 mtu3_ss_func_set 缺失此操作。见 USB3-ROOT-CAUSE.md 和 port/sdk3/mtu3-q10-ss-vbus.patch，后续重编须保留。PRODUCT8 OTG boot 0e09c3f4 + TPHY 6a9398c1 + 新 mtu3.ko c19aa22c，热加载后 1 秒 configured/super-speed，Windows 端口19 V2 flags=3，77.1 RNDIS 实测通过。已保存到本机 /lib/q10，25项校验通过，原模块和原清单在 /etc/q10/backup-mtu3-20261215/。未重启，未刷入整包。USB 无主机 15 秒仍会回退 HS。不要再用 PRODUCT9 的 full-U2 和无执行权限的提取树重打包。新包 C:/q10-openwrt-product10-20261215/flash-update.xml，固定 v1 布局，Download Only 仅 boot_a boot_b rootfs_a，含本机数据。构建脚本 scripts/build_q10_vbus_compare.py、scripts/build_q10_product10.sh、scripts/package_product10.py，完整回读通过。IMS 不在本轮范围。
+
+## 2026-12-15 PRODUCT11 测试包
+C:/q10-openwrt-product11-20261215/flash-update.xml。沿用 PRODUCT10 USB3、本机固定 v1 布局和签名 boot，Download Only 仅 boot_a、boot_b、rootfs_a。rootfs SHA256 b589db5fb1dc59fc9db5377fe23a115f89d69482a514a632daabb2c485a744d7。已在线部署并校验 11 个文件与 25 个模块，未刷机或冷启动。新 RT9467 NTC 实机 25.2 ℃，Design 右侧状态栏、未读角标和拨号盘已更新。用户暂不方便试话，CCCI 语音仅模拟往返验证，未实测双方有声，未实现共享内存模式；实机未读为 0，非零仅模拟。说明见 PRODUCT11.md。构建使用 scripts/q10_p11_overlay.py、scripts/build_q10_product11.sh、scripts/package_product11.py。实机旧文件备份在 /etc/q10/p11-backup/original.tar。
+
+## 2026-12-15 PRODUCT12B
+C:/q10-openwrt-product12b-20261215/flash-update.xml。v1 原布局 Download Only 三项，同目录内镜像文件名沿用 product12，rootfs SHA256 66258ed6c9ae797d220deeedfd66eabe35b638fec43600c59fffc83c377f255d。下载目录 Q10Pack.exe 支持 12B 内置及 12A/12/11/10/9 配对注入，完整包 Q10_P12B_20261215_224912_903d。实机 P11 上已部署 UI、语音、短信 SQLite 和 AMBR 等，原始备份 /etc/q10/ui-before-p12-1797345024，后两轮备份 1797345643、1797346044。未刷写、未冷启动、未实测通话和 SIM 删除。联通 CID2 5QI 6 和 1000/100 Mbps，IMS 49 不取。详见 PRODUCT12B.md。
+实验 HNAT 在 VM out/p12/hnat-port，脚本 scripts/p12_hnat_compile.py。旧 SDK out/p13/release_sdk/mtk/ext_kernel-4.19，需 MEDMCU rv33/v02、DPMAIF MED、EDMA、PPE hooks 配合；当前 modpost 缺 arch_setup_dma_ops 与 medmcu_hnat_info_host_base_virt。真实 SDK Makefile 为 HASH1，编译探针 HASH3 仅检查 API。未装载。12B 仅启用软件 flow_offloading。

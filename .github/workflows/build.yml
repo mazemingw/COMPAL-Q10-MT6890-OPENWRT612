@@ -1,0 +1,91 @@
+name: build-kernel
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+jobs:
+  kernel:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      ARCH: arm64
+      CROSS_COMPILE: aarch64-linux-gnu-
+      NV: 6.12.118
+      NV_SHA: 08308460320e852ac0745b2be3c7ae1cd81bdad713506ed7d817ba1ec9e1a5a5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install cross toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            gcc-aarch64-linux-gnu flex bison bc libssl-dev libelf-dev \
+            rsync device-tree-compiler
+
+      - name: Fetch Linux ${{ env.NV }}
+        run: |
+          curl -fL --retry 3 -o linux.tar.xz \
+            "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${{ env.NV }}.tar.xz"
+          echo "${{ env.NV_SHA }}  linux.tar.xz" | sha256sum -c -
+          tar -xJf linux.tar.xz
+
+      - name: Apply Q10 port patch
+        working-directory: linux-${{ env.NV }}
+        run: |
+          set -euo pipefail
+          if ! git apply --whitespace=nowarn ../ci/linux.patch 2>/tmp/apply.log; then
+            echo "::group::git apply log"
+            cat /tmp/apply.log || true
+            echo "::endgroup::"
+            echo "::warning::git apply failed; falling back to patch -p1"
+            patch -p1 --forward < ../ci/linux.patch
+          fi
+
+      - name: Configure kernel
+        working-directory: linux-${{ env.NV }}
+        run: |
+          cp ../ci/config .config
+          make ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" olddefconfig
+
+      - name: Build Image and device trees
+        working-directory: linux-${{ env.NV }}
+        run: |
+          make -j"$(nproc)" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" Image
+          make -j"$(nproc)" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" dtbs
+
+      - name: Build in-tree modules
+        working-directory: linux-${{ env.NV }}
+        run: make -j"$(nproc)" ARCH="$ARCH" CROSS_COMPILE="$CROSS_COMPILE" modules
+
+      - name: Collect artifacts
+        run: |
+          mkdir -p release
+          cp "linux-${{ env.NV }}/arch/arm64/boot/Image" release/
+          cp "linux-${{ env.NV }}/arch/arm64/boot/dts/mediatek/mt6890-q10"*.dtb release/
+          cp "linux-${{ env.NV }}/.config" release/config
+          cp "linux-${{ env.NV }}/include/config/kernel.release" release/kernelrelease 2>/dev/null || \
+            make -s -C "linux-${{ env.NV }}" kernelrelease > release/kernelrelease
+          (cd "linux-${{ env.NV }}" && find . -name '*.ko' -not -path './staging/*') > release/module.list
+          (cd "linux-${{ env.NV }}" && tar czf ../release/modules.tar.gz -T ../release/module.list)
+          (cd release && sha256sum Image *.dtb config kernelrelease modules.tar.gz > SHA256SUMS)
+          rm -f release/module.list
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: q10-kernel-${{ env.NV }}
+          path: release/
+          if-no-files-found: error
+
+      - name: Publish release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh release create "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --generate-notes \
+            release/*

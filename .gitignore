@@ -12,3 +12,8 @@ __pycache__/
 *.tar.gz
 *.log
 port/*.dtb
+*.squashfs
+*.dtb
+*.ubi
+*.img
+*.ko

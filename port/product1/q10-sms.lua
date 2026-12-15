@@ -82,37 +82,87 @@ function S.encode(number,text)
  local digits=number:sub(2);local padded=digits..(#digits%2==1 and 'F' or '');local addr=padded:gsub('(..)',function(v)return v:sub(2,2)..v:sub(1,1) end)
  return string.format('000100%02X91',#digits)..addr..string.format('0008%02X',#out*2)..table.concat(out)
 end
+local H=dofile('/usr/lib/q10/q10-history.lua')
+local function sim()
+ local raw=run('/usr/sbin/q10-cell-cli --at_cmd AT+ICCID --at_cmd AT+CPMS?')
+ local card=raw:match('%+ICCID:%s*"?(%d+)')
+ if not card or #card<18 or not raw:match('%+CPMS:%s*"SM"') then return end
+ return H.hash(card)
+end
+function S.remove(a)
+ local key=sim()
+ assert(key and type(a.proofs)=='string' and #a.proofs<1800,'无法核实当前 SIM')
+ local parts=json.parse(a.proofs)
+ assert(type(parts)=='table' and #parts>=1 and #parts<=20,'无效短信分段')
+ local seen={}
+ local function match(m)
+  assert(type(m.id)=='number' and m.id>=0 and m.id<=65535 and m.id==math.floor(m.id),'无效索引')
+  local raw=run('/usr/sbin/q10-cell-cli --at_cmd AT+CMGF=0 --at_cmd AT+CMGR='..m.id..',1')
+  local hex=raw:match('%+CMGR:[^\n]*\r?\n%s*(%x+)')
+  assert(hex and H.hash(key..':'..m.id..':'..hex:upper())==m.hash,'卡或短信已变化，请刷新后重试')
+ end
+ for _,m in ipairs(parts) do
+  match(m);assert(not seen[m.id],'重复分段');seen[m.id]=true
+ end
+ for _,m in ipairs(parts) do
+  assert(sim()==key,'SIM 已更换，已停止')
+  match(m)
+  local out=run('/usr/sbin/q10-cell-cli --at_cmd AT+CMGD='..m.id..',0')
+  assert(out:match('OK') and not out:match('ERROR'),'删除未完全确认，请刷新收件箱')
+ end
+ os.remove('/tmp/q10/phone.json')
+ return {ok=true}
+end
 function S.inbox()
- local raw=run("/usr/sbin/q10-cell-cli --at_cmd AT+CMGF=0 --at_cmd AT+CMGL=4")
- assert(not raw:find('ERROR') and raw:find('OK'),'无法读取 SIM 短信：'..raw:sub(1,180))
+ local key=sim()
+ local raw=key and run("/usr/sbin/q10-cell-cli --at_cmd AT+CMGF=0 --at_cmd AT+CMGL=4") or ''
+ local ready=key and not raw:find('ERROR') and raw:find('OK')
+ if not ready then raw='' end
  local messages,groups={},{}
  for index,status,hex in raw:gmatch('%+CMGL:%s*(%d+),%s*(%d+),[^\n]*\r?\n%s*([%x]+)') do
   local ok,m=pcall(S.decode,hex)
   if ok then m.id=tonumber(index);m.status=tonumber(status)
+   local proof={id=m.id,hash=H.hash(key..':'..m.id..':'..hex:upper())}
+   m.proofs={proof}
    if m.part and m.part.total>1 and m.part.total<=20 then local key=m.number..':'..m.part.ref..':'..m.part.total
-    local g=groups[key];if not g then g=m;g.fragments={};g.ids={};groups[key]=g;messages[#messages+1]=g end
+    local g=groups[key];if not g then g=m;g.fragments={};g.ids={};g.proofs={};groups[key]=g;messages[#messages+1]=g end
+    g.proofs[#g.proofs+1]=proof
     g.fragments[m.part.seq]=m.text;g.ids[#g.ids+1]=m.id
    else messages[#messages+1]=m end
   else messages[#messages+1]={id=tonumber(index),number='解析失败',text=tostring(m),time=''} end
  end
  for _,g in pairs(groups) do local parts={};g.complete=true;for n=1,g.part.total do parts[n]=g.fragments[n] or '[缺少分段]';if not g.fragments[n] then g.complete=false end end;g.text=table.concat(parts);g.fragments=nil end
  table.sort(messages,function(a,b)return (a.id or 0)>(b.id or 0) end)
- local f=io.open('/etc/q10/sms-sent.json');local sent={};if f then sent=json.parse(f:read('*a')) or {};f:close() end
- return {messages=messages,sent=sent,storage='SIM',note='已读取 SIM 收件箱；读取后短信会标记为已读'}
+ local rows={}
+ for i=#messages,1,-1 do
+  local m=messages[i]
+  if m.direction=='received' and m.complete~=false then
+   local digests={};for _,proof in ipairs(m.proofs) do digests[#digests+1]=proof.hash end
+   rows[#rows+1]={number=m.number,time=m.time,text=m.text,kind='received',ref=H.hash(table.concat(digests,','))}
+  end
+ end
+ local old='/etc/q10/sms-sent.json'
+ local f=io.open(old);local olddata
+ if f then
+  olddata=json.parse(f:read('*a'));f:close()
+  if type(olddata)=='table' then
+   for i=#olddata,1,-1 do local m=olddata[i];m.kind='sent';m.ref='old'..H.hash(i..(m.time or '')..(m.text or ''));rows[#rows+1]=m end
+  end
+ end
+ if #rows>0 then H.db('save',rows) end
+ if type(olddata)=='table' then os.rename(old,old..'.migrated') end
+ return {messages=messages,sent=H.db('list','sent').items,archive=H.db('list','received').items,storage='SIM',note=ready and '读取后标为已读。删除卡上短信会保留本机副本。' or 'SIM 收件箱不可用，可查看本机记录。'}
 end
 function S.send(a)
  local number=normalize(a.number)
  local pdu=S.encode(number,a.text)
  local raw=run('flock -w 10 /var/lock/q10-mipc.lock timeout 40 chroot /tmp/q10-cell/root /bin/sh -c '..quote('exec -a /usr/bin/mipc_wan_cli /usr/libexec/q10/sms --send-pdu '..pdu))
  local code=raw:match('SMS_RESULT=(%d+)');assert(code=='0','短信未确认发送成功，请勿立即重复发送：'..raw:sub(1,180))
- local path='/etc/q10/sms-sent.json';local f=io.open(path);local history={};if f then history=json.parse(f:read('*a')) or {};f:close() end
- table.insert(history,1,{number=number,text=a.text,time=os.date('%Y-%m-%d %H:%M:%S'),reference=tonumber(raw:match('MR=(%d+)'))})
- while #history>50 do table.remove(history) end
- f=io.open(path..'.new','w');if f then f:write(json.stringify(history));f:close();fs.chmod(path..'.new',384);os.rename(path..'.new',path) end
- return {ok=true,message='模组已提交短信；实际送达以收件人为准',reference=tonumber(raw:match('MR=(%d+)'))}
+ local saved=pcall(H.add,'sent',number,a.text)
+ return {ok=true,message=saved and '已提交至模组' or '已提交，未能保存历史记录，请勿重发',reference=tonumber(raw:match('MR=(%d+)'))}
 end
 if arg and arg[1] then
- local method=arg[1];local ok,result=pcall(function()if method=='inbox' then return S.inbox() elseif method=='send' then return S.send(json.parse(io.read('*a')) or {}) else error('未知操作') end end)
+ local method=arg[1];local ok,result=pcall(function()if method=='inbox' then return S.inbox() elseif method=='remove' then return S.remove(json.parse(io.read('*a')) or {}) elseif method=='send' then return S.send(json.parse(io.read('*a')) or {}) else error('未知操作') end end)
  print(json.stringify(ok and result or {error=tostring(result)}))
 end
 return S

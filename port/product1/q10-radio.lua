@@ -154,8 +154,13 @@ function M.parse(raw)
   local kind,body=line:match('%+(C5GQOSRDP):%s*(.*)')
   if not kind then kind,body=line:match('%+(CGEQOSRDP):%s*(.*)') end
   if body then local f=csv(body);local q=tonumber(f[2])
-   if q and q>=1 and q<=255 then
+   local cid=tonumber(f[1])
+   if cid and q and q>=1 and q<=255 and
+      ((raw.active_cid and cid==tonumber(raw.active_cid)) or (not raw.active_cid and q~=5)) then
+    if kind=='C5GQOSRDP' then r.fiveqi=r.fiveqi or q else r.qci=r.qci or q end
+    if not r.qos or (not r.qos.ambr_dl_mbps and tonumber(f[7])) then
     r.qos={kind=kind=='C5GQOSRDP' and '5QI' or 'QCI',class=q,cid=tonumber(f[1]),ambr_dl_mbps=tonumber(f[7]) and tonumber(f[7])/1000,ambr_ul_mbps=tonumber(f[8]) and tonumber(f[8])/1000}
+    end
    end
   end
  end
@@ -198,7 +203,8 @@ function M.power()
  local zones=fs.dir('/sys/class/thermal');if zones then for n in zones do local base='/sys/class/thermal/'..n..'/'
   if read(base..'type'):match('^battery_temp') then local t=tonumber(read(base..'temp'));if t and t>=-10000 and t<=80000 then r.temperature_c=t/1000 end end
  end end
- r.temperature_note=r.temperature_c and nil or '未取得有效电池 NTC 读数'
+ if r.ntc_mc and r.ntc_mc>=-25000 and r.ntc_mc<=65000 then r.temperature_c=r.ntc_mc/1000 end
+ if not r.temperature_c then r.temperature_note=r.ts_bat_raw and 'NTC 读数超出标定范围或采样失败' or '等待电池 NTC 采样' end
  return r
 end
 function M.collect()
@@ -211,12 +217,16 @@ function M.collect()
  query('edmfapp','AT+EDMFAPP=6,4')
  local act=tonumber(raw.cops:match('%+COPS:[^\r\n]*,%s*(%d+)%s*\r?\n'))
  local command=act==11 and 'C5GQOSRDP' or 'CGEQOSRDP'
- query('qos_ids','AT+'..command..'=?')
- local body=raw.qos_ids:match('%+'..command..':%s*%(([^)]*)%)') or ''
- local ids={};for n in body:gmatch('%d+') do local cid=tonumber(n);if cid>=1 and cid<=255 then ids[#ids+1]=cid end end
- if #ids==0 then local call=json.parse(read('/tmp/q10/data-call.json')) or {};local cid=tonumber(call.cid);if cid and cid>=1 and cid<=255 then ids[1]=cid end end
- local combined={};for i=1,math.min(#ids,4) do query('qos','AT+'..command..'='..ids[i]);combined[#combined+1]=raw.qos end
- raw.qos=table.concat(combined,'\n')
+ -- Never treat another PDP context (in particular IMS) as Internet.
+ local call=json.parse(read('/tmp/q10/data-call.json')) or {}
+ local cid=tonumber(call.cid)
+ if cid and cid>=1 and cid<=255 and cid==math.floor(cid) and tonumber(call.result)==0 then
+  raw.active_cid=cid
+  query('qos','AT+'..command..'='..cid)
+  local alternate=command=='C5GQOSRDP' and 'CGEQOSRDP' or 'C5GQOSRDP'
+  query('alt','AT+'..alternate..'='..cid)
+  raw.qos=raw.qos..'\n'..raw.alt
+ end
  if not raw.edmfapp:find('PCC') and read('/tmp/q10/no-gtcainfo')=='' then
   query('gtcainfo','AT+GTCAINFO?')
   if raw.gtcainfo:find('CME ERROR') or raw.gtcainfo:match('\nERROR') then local f=io.open('/tmp/q10/no-gtcainfo','w');if f then f:write('unsupported');f:close() end end

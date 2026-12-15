@@ -3,17 +3,25 @@
 proto_q10cell_init_config() {
  no_device=1;available=1
  proto_config_add_string apn username password
- proto_config_add_int auth iptype
+ proto_config_add_int auth iptype simauto
  proto_config_add_defaults
 }
 proto_q10cell_setup() {
- local interface="$1" apn username password auth iptype ifname addr mask mtu cid result nw n=0
- json_get_vars apn username password auth iptype
+ local interface="$1" simauto picked apn username password auth iptype ifname addr mask mtu cid result nw n=0
+ json_get_vars apn username password auth iptype simauto
  case "$apn" in ''|*[!a-zA-Z0-9._-]*) proto_notify_error "$interface" INVALID_APN;proto_block_restart "$interface";return 1;;esac
  auth=${auth:-0};iptype=${iptype:-3}
  case "$auth:$iptype" in [0-3]:[1-3]) ;; *) proto_notify_error "$interface" INVALID_PDP_OPTIONS;return 1;;esac
  while [ "$(cat /sys/kernel/ccci/boot 2>/dev/null | cut -c5)" != 4 ];do n=$((n+1));[ "$n" -le 90 ] || { proto_notify_error "$interface" MODEM_NOT_READY;return 1; };sleep 2;done
  q10-cell-cli --cei_init_ril_db >/dev/null 2>&1 || true
+ if [ "$simauto" = 1 ];then
+  for retry in 1 2 3; do
+   picked=$(q10-sim-apn)
+   [ -n "$picked" ] && break
+   sleep 1
+  done
+  if [ -n "$picked" ];then apn=$picked;username=;password=;auth=0;fi
+ fi
  q10-cell-cli --check_ia "$apn" 21 "$iptype" "$iptype" "$username" "$password" "$auth" >/dev/null
  q10-cell-cli --nw_radio_state_set 1 >/dev/null
  # Restore IMS capabilities before activating Internet, so asynchronous
@@ -53,6 +61,7 @@ proto_q10cell_teardown() {
  local interface="$1" cid
  cid=$(jsonfilter -i /tmp/q10/data-call.json -e '@.cid' 2>/dev/null)
  case "$cid" in ''|*[!0-9]*) ;; *) q10-cell-cli --data_call_deact "$cid" >/tmp/q10/redial.log 2>&1 || true;;esac
+ rm -f /tmp/q10/data-call.json /tmp/q10/radio.json /tmp/q10/phone.json
  proto_init_update '*' 0;proto_send_update "$interface"
 }
 [ -n "$INCLUDE_ONLY" ] || add_protocol q10cell

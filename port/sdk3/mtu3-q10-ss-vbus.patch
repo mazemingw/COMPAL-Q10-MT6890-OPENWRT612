@@ -1,0 +1,34 @@
+--- a/drivers/usb/mtu3/mtu3_core.c
++++ b/drivers/usb/mtu3/mtu3_core.c
+@@ -70,11 +70,30 @@
+ /* enable/disable U3D SS function */
+ static inline void mtu3_ss_func_set(struct mtu3 *mtu, bool enable)
+ {
+-	/* If usb3_en==0, LTSSM will go to SS.Disable state */
++	/* Q10 GLO_023.040 Image 0x763a54: tell the MAC that VBUS is
++	 * present before USB3_EN. Never drive a VBUS supply or the host pin.
++	 * This test module only runs with an actual attached device cable.
++	 */
++	struct extcon_dev *edev = mtu->ssusb->otg_switch.edev;
++	u32 mask = VBUS_FRC_EN | VBUS_ON;
++	bool q10 = of_machine_is_compatible("mediatek,evb6890v1_64_cpe_nand");
++	u32 before = mtu3_readl(mtu->mac_base, U3D_MISC_CTRL);
++
++	if (q10 && (!enable || (edev &&
++				extcon_get_state(edev, EXTCON_USB) == 1 &&
++				extcon_get_state(edev, EXTCON_USB_HOST) == 0))) {
++		if (enable)
++			mtu3_setbits(mtu->mac_base, U3D_MISC_CTRL, mask);
++		else
++			mtu3_clrbits(mtu->mac_base, U3D_MISC_CTRL, mask);
++	}
+ 	if (enable)
+ 		mtu3_setbits(mtu->mac_base, U3D_USB3_CONFIG, USB3_EN);
+ 	else
+ 		mtu3_clrbits(mtu->mac_base, U3D_USB3_CONFIG, USB3_EN);
++
++	dev_info(mtu->dev, "Q10-SS VBUS misc=%08x->%08x enable=%d\n",
++		 before, mtu3_readl(mtu->mac_base, U3D_MISC_CTRL), enable);
+ 
+ 	dev_dbg(mtu->dev, "USB3_EN = %d\n", !!enable);
+ }
