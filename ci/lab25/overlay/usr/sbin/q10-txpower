@@ -1,0 +1,46 @@
+#!/bin/sh
+# Respect current regulatory data and firmware limits. No RF test commands.
+dev=$1
+case "$dev" in uap0) radio=radio0;; muap0) radio=radio1;; *) exit 1;; esac
+if [ "$2" = status ];then
+ phy=$(uci -q get wireless.$radio.phy)
+ wanted=$(uci -q get wireless.$radio.txpower)
+else
+ phy=$2
+ wanted=$3
+fi
+case "$phy" in mwiphy0|mwiphy1) ;; *) exit 1;; esac
+info=$(iw dev "$dev" info 2>/dev/null)
+channel=$(echo "$info"|awk '$1=="channel"{print $2;exit}')
+cap() {
+ iw phy "$phy" info 2>/dev/null|awk -v c="[$channel]" '
+ $1=="*" && $3=="MHz" && $4==c && $6=="dBm)" && $5 ~ /^\([0-9]+([.][0-9]+)?$/ && !/disabled|no IR/ {print int(substr($5,2));exit}'
+}
+max=$(cap)
+actual=$(echo "$info"|awk '$1=="txpower"{print $2;exit}')
+if [ "$2" = status ];then
+ echo "设置 ${wanted:-自动} · 回读 ${actual:-—} dBm · 信道 ${channel:-—} 上限 ${max:-—} dBm"
+ exit 0
+fi
+log() { logger -t q10-wifi "$dev $*"; }
+case "$wanted" in
+ ''|auto)
+  if [ -e "/tmp/q10-manual-$dev" ];then
+   iw dev "$dev" set txpower auto && rm -f "/tmp/q10-manual-$dev" || log 'auto power request failed'
+  fi
+  exit 0;;
+ *[!0-9]*|???*) exit 1;;
+esac
+if [ -z "$max" ] || [ "$wanted" -gt "$max" ] || ! iw reg get |grep -q '^country CN:';then
+ log "skip txpower=$wanted max=$max channel=$channel; checking automatic mode"
+ iw dev "$dev" set txpower auto && rm -f "/tmp/q10-manual-$dev"
+ exit 1
+fi
+if iw dev "$dev" set txpower limit "$((wanted * 100))";then
+ touch "/tmp/q10-manual-$dev"
+ log "requested=$wanted dBm channel=$channel max=$max $(iw dev "$dev" info|awk '$1=="txpower"{print $0}')"
+else
+ log "driver rejected txpower=$wanted; requesting auto"
+ iw dev "$dev" set txpower auto && rm -f "/tmp/q10-manual-$dev"
+ exit 1
+fi

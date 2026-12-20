@@ -1,0 +1,48 @@
+#!/bin/sh
+# Prepare the original Q10 userspace in RAM. No vendor daemon is started here.
+set -eu
+case "$(uname -r)" in *-q10-openwrt-modem[123]|*-q10-openwrt-nvmex-P20) ;; *) echo Wrong_kernel; exit 1;; esac
+D=/tmp/q10-cell
+R=$D/root
+[ -f "$D/SHA256SUMS" ] && [ -f "$D/PROTECTED.SHA256SUMS" ]
+grep -q ' / ubifs ' /proc/mounts || { echo Root_not_UBIFS; exit 1; }
+grep -q ' /tmp tmpfs ' /proc/mounts
+(cd "$D" && sha256sum -c SHA256SUMS >/tmp/q10-cell-setup-verify.log)
+for entry in null:1:3 zero:1:5 random:1:8 urandom:1:9; do
+ name=${entry%%:*}; rest=${entry#*:}; major=${rest%%:*}; minor=${rest#*:}
+ [ -c "$R/dev/$name" ] || mknod "$R/dev/$name" c "$major" "$minor"
+done
+# Expose only this kernel's modem characters; no MTD/UBI/block device is exposed.
+for node in /dev/ccci* /dev/ttyCMIPC* /dev/ttyC2; do
+ [ -c "$node" ] || continue
+ name=${node##*/}
+ numbers=$(ls -ln "$node" | awk '{gsub(",", "", $5); print $5, $6}')
+ set -- $numbers
+ [ "$#" = 2 ]
+ [ -c "$R/dev/$name" ] || mknod "$R/dev/$name" c "$1" "$2"
+done
+mount_here() {
+ source=$1; dest=$2
+ if ! grep -Fq " $dest " /proc/mounts; then mount --bind "$source" "$dest"; fi
+}
+mkdir -p "$R/sys/kernel/ccci" "$R/sys/power" "$R/sys/firmware/devicetree/base"
+if ! grep -Fq " $R/proc " /proc/mounts; then
+ mount -t proc -o ro,nosuid,nodev,noexec proc "$R/proc"
+fi
+mount_here /sys/kernel/ccci "$R/sys/kernel/ccci"
+mount_here /sys/firmware/devicetree/base "$R/sys/firmware/devicetree/base"
+for name in wake_lock wake_unlock; do
+ [ -e "/sys/power/$name" ] || continue
+ [ -e "$R/sys/power/$name" ] || : >"$R/sys/power/$name"
+ mount_here "/sys/power/$name" "$R/sys/power/$name"
+done
+if [ -S /var/run/ubus/ubus.sock ]; then
+ [ -e "$R/var/run/ubus/ubus.sock" ] || : >"$R/var/run/ubus/ubus.sock"
+ mount_here /var/run/ubus/ubus.sock "$R/var/run/ubus/ubus.sock"
+ [ -e "$R/var/run/ubus.sock" ] || ln -s ubus/ubus.sock "$R/var/run/ubus.sock"
+fi
+chroot "$R" /bin/busybox sh -c 'echo Q10_ISOLATED_ROOT_OK'
+for program in nvram_daemon ccci_fsd ccci_mdinit mtk_netagent mipc_wan_cli; do
+ chroot "$R" /lib/ld-musl-aarch64.so.1 --list "/usr/bin/$program" >"/tmp/q10-$program-libraries.log" 2>&1
+done
+echo Q10_MODEM_RAM_SETUP_PASS

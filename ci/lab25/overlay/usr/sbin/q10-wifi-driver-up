@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+q10-wifi-probe
+[ -d /sys/module/mlan ] || insmod /lib/q10/mlan.ko
+if [ ! -d /sys/module/moal ]; then
+    insmod /lib/q10/moal.ko fw_name=nxp/pcieuart9098_combo_v1.bin drv_mode=3 cfg80211_wext=0xc host_mlme=1 pm_keep_power=1 fw_serial=1
+fi
+echo 'Wi-Fi driver load returned. Save dmesg and /sys/class/ieee80211; AP is not started automatically.'
+ls /sys/class/ieee80211
+ip link show

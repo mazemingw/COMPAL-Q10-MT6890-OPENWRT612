@@ -1,0 +1,29 @@
+#!/bin/sh
+# Arm IMS voice and SMS before the Internet PDP is activated.
+#
+# The vendor modem only registers IMS when an IMS-type APN profile exists for
+# the current PLMN. Earlier "revert the test profile" work left APN Profile
+# count 0, which kept IMS Unregistered no matter how the capability bits were
+# set. The profile is therefore created here, idempotently, before dialling.
+# Never dials or sends a message automatically.
+set -eu
+R=/tmp/q10-cell/root
+CLI=/usr/sbin/q10-cell-cli
+mkdir -p "$R/usr/libexec/q10"
+cp /lib/q10/q10-sms "$R/usr/libexec/q10/sms"; chmod 755 "$R/usr/libexec/q10/sms"
+# The Compal library validates /proc/PID/cmdline, so the helper must present
+# itself as mipc_wan_cli; running it under its own name fails with MIPC init -4.
+cp /lib/q10/q10-ims-profile "$R/usr/bin/q10-ims-profile"; chmod 755 "$R/usr/bin/q10-ims-profile"
+count=$($CLI --apn_profile_get 2>/dev/null | awk -F: '/APN Profile count/{gsub(/[^0-9]/,"",$2);print $2}')
+case "$count" in ''|*[!0-9]*) count=0;; esac
+if [ "$count" -lt 1 ]; then
+ if flock -w 20 /var/lock/q10-mipc.lock chroot "$R" /bin/sh -c \
+   'exec -a /usr/bin/mipc_wan_cli /usr/bin/q10-ims-profile auto' 2>/dev/null; then :
+ else flock -w 20 /var/lock/q10-mipc.lock chroot "$R" /bin/sh -c \
+   'exec -a /usr/bin/mipc_wan_cli /usr/bin/q10-ims-profile 46015' 2>/dev/null || \
+   logger -t q10 'IMS APN profile creation failed; IMS may stay unregistered'
+ fi
+fi
+$CLI --ims_set_config 3 >/dev/null 2>&1 || true
+$CLI --at_cmd 'AT+CIREG=2' --at_cmd 'AT+EIMSCFG=1,0,0,0,1,1' >/dev/null 2>&1 || true
+$CLI --ims_get_status 2>/dev/null || true

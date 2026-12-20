@@ -1,0 +1,15 @@
+{
+  "admin/services/q10-imei": {
+    "title": "IMEI / 工厂调试",
+    "order": 61,
+    "depends": {
+      "acl": [
+        "luci-app-q10"
+      ]
+    },
+    "action": {
+      "type": "view",
+      "path": "q10/imei"
+    }
+  }
+}

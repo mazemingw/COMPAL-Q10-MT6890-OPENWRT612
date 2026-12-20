@@ -1,0 +1,22 @@
+# Trimmed from the vendor drivers/misc/mediatek/Kconfig: the vendor file
+# sources ~30 subdirectories; we extracted only the modem (CCCI) ones, so
+# only those sources remain. Symbols the code guards with #ifdef but that
+# are not defined anywhere (HW_NAT, MTK_AEE_FEATURE, ...) simply stay
+# undefined, which is the same state the vendor tree gives when off.
+
+menu "MediaTek Modem (CCCI/eCCCI) support"
+
+source "drivers/misc/mediatek/ccci_util/Kconfig"
+source "drivers/misc/mediatek/ccmni/Kconfig"
+source "drivers/misc/mediatek/eccci/Kconfig"
+
+endmenu
+
+config MTK_TINYSYS_MEDMCU_SUPPORT
+ bool "Q10 MT6890 experimental MEDMCU + PPE (offline)"
+ depends on MTK_ECCCI_DRIVER && ARM64 && OF_RESERVED_MEM
+ select RPMSG
+config MTK_TINYSYS_MEDMCU_RV33_SUPPORT
+ def_bool MTK_TINYSYS_MEDMCU_SUPPORT
+config HW_NAT
+ def_bool MTK_TINYSYS_MEDMCU_SUPPORT

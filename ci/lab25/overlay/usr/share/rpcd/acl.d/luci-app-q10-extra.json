@@ -1,0 +1,97 @@
+{
+  "luci-q10-files": {
+    "description": "文件传输",
+    "read": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/usr/libexec/q10-transfer list": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/usr/libexec/q10-transfer digest *": [
+          "exec"
+        ],
+        "/usr/libexec/q10-transfer remove *": [
+          "exec"
+        ],
+        "/usr/libexec/q10-transfer local *": [
+          "exec"
+        ],
+        "/usr/libexec/q10-transfer install *": [
+          "exec"
+        ],
+        "/tmp/q10-transfer/*": [
+          "write"
+        ]
+      },
+      "cgi-io": [
+        "upload"
+      ]
+    }
+  },
+  "luci-q10-terminal": {
+    "description": "命令行终端",
+    "read": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/etc/init.d/q10-terminal running": [
+          "exec"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/etc/init.d/q10-terminal start *": [
+          "exec"
+        ],
+        "/etc/init.d/q10-terminal stop": [
+          "exec"
+        ]
+      }
+    }
+  },
+  "luci-q10-flow": {
+    "description": "流量加速",
+    "read": {
+      "ubus": {
+        "file": [
+          "exec"
+        ]
+      },
+      "file": {
+        "/usr/libexec/q10-flow": [
+          "exec"
+        ]
+      },
+      "uci": [
+        "firewall"
+      ]
+    },
+    "write": {
+      "uci": [
+        "firewall"
+      ]
+    }
+  }
+}

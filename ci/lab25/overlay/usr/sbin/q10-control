@@ -1,0 +1,3 @@
+#!/bin/sh
+mkdir -p /var/lock /etc/q10
+exec flock -w 30 /var/lock/q10-control.lock lua /usr/lib/q10/q10-control.lua "$@"

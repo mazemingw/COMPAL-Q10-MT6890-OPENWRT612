@@ -1,0 +1,16 @@
+#!/bin/sh
+# Collect only these states. No subscriber identifiers or raw modem output.
+export Q10_MIPC_TIMEOUT=5
+get(){ q10-cell-cli "$@" 2>/dev/null; }
+s=$(get --sim_get_state | grep -oE 'MIPC_(SIM_STATE|RESULT)_[A-Z_]+' | head -1)
+a=$(get --show_sim_status | grep -oE 'MIPC_SIM_STATUS_[A-Z_]+' | head -1)
+r=$(get --nw_radio_state_get | grep -oE 'MIPC_NW_RADIO_STATE_[A-Z_]+' | head -1)
+p=$(get --at_cmd 'AT+CPIN?' | tr -d '\r')
+case "$p" in
+ *'CPIN: READY'*) c=ready;;
+ *'CPIN: SIM PIN'*) c=pin;;
+ *'CPIN: SIM PUK'*) c=puk;;
+ *'not inserted'*|*'NOT INSERTED'*) c=absent;;
+ *) c=$(printf %s "$p"|sed -n 's/.*+CME ERROR: *\([0-9][0-9]*\)$/cme-\1/p'|head -1);;
+esac
+printf 'SIM state=%s status=%s CPIN=%s radio=%s\n' "${s:-unknown}" "${a:-unknown}" "${c:-unknown}" "${r:-unknown}"

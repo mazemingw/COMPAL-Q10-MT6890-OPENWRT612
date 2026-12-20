@@ -1,0 +1,14 @@
+#!/bin/sh
+umask 077
+mkdir -p /tmp/q10
+cache=/tmp/q10/phone.json
+now=$(date +%s)
+mtime=$(lua -e 'local s=require("nixio.fs").stat("/tmp/q10/phone.json");print(s and s.mtime or 0)' 2>/dev/null || echo 0)
+if [ $((now-mtime)) -ge 8 ] || [ "$mtime" -gt "$now" ];then
+ (
+  flock -n 9 || exit 0
+  q10-radio-status >/dev/null
+  lua /usr/lib/q10/q10-phone.lua >"$cache.new" && mv "$cache.new" "$cache"
+ ) 9>/tmp/q10/phone-refresh.lock </dev/null >/tmp/q10/phone-refresh.log 2>&1 &
+fi
+if [ -s "$cache" ];then cat "$cache";else echo '{"ready":false}';fi

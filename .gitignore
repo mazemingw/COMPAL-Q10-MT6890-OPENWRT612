@@ -17,3 +17,13 @@ port/*.dtb
 *.ubi
 *.img
 *.ko
+
+# Local signing material and firmware inputs
+/private/
+*.pem
+*.key
+*.p12
+*.pfx
+*.ubifs
+*.exe
+ROM_*

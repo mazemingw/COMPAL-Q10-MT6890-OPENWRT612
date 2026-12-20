@@ -1,0 +1,1 @@
+obj-y += q10_impe_clock.o q10_sgm7220.o q10_power.o q10_usb_guard.o q10_vusb.o q10_usb_switch.o

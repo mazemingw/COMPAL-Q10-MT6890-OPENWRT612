@@ -1,0 +1,8 @@
+{
+ "q10-pty-admin": {
+  "description": "Q10 local terminal (full administrators only)",
+  "write": {
+   "ubus": { "q10term": ["open","io","close"] }
+  }
+ }
+}

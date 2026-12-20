@@ -1,0 +1,42 @@
+#!/bin/sh
+# Explicit manual startup, exclusively against the verified private RAM copies.
+set -eu
+case "$(uname -r)" in
+ *-q10-openwrt-modem2) ;;
+ *-q10-openwrt-modem3|*-q10-openwrt-nvmex-P20)
+  set -- /sys/bus/spmi/devices/*/q10_rf/status
+  [ "$#" = 1 ] && grep -q 'chip=3030 applied=1' "$1"
+  ;;
+ *) echo Wrong_kernel; exit 1;;
+esac
+D=/tmp/q10-cell
+R=$D/root
+[ "$(cat /sys/kernel/ccci/boot | cut -c5)" = 0 ]
+for name in nvram_daemon ccci_fsd ccci_mdinit mtk_netagent; do
+ if pidof "$name" >/dev/null; then echo "Already running: $name"; exit 1; fi
+done
+[ -f "$D/PROTECTED.SHA256SUMS" ]
+grep -q ' /tmp tmpfs ' /proc/mounts
+[ -S "$R/var/run/ubus/ubus.sock" ]
+grep -Fq " $R/dev/ccci_md1_sta " /proc/mounts
+protected() { (cd "$D" && sha256sum -c PROTECTED.SHA256SUMS >/tmp/q10-cell-protected-check.log); }
+protected
+setsid chroot "$R" /usr/bin/nvram_daemon </dev/null >/tmp/q10-nvram-daemon.log 2>&1 &
+n=0
+while [ "$(head -c1 "$R/tmp/nvram_init" 2>/dev/null || true)" != 1 ]; do
+ n=$((n+1)); [ "$n" -le 30 ] || { echo NVRAM_INIT_TIMEOUT; exit 1; }; sleep 1
+done
+protected
+setsid chroot "$R" /usr/bin/ccci_fsd 0 2 0 </dev/null >/tmp/q10-ccci_fsd.log 2>&1 &
+n=0
+while ! pidof ccci_fsd >/dev/null; do
+ n=$((n+1)); [ "$n" -le 10 ] || { echo FSD_START_FAILED; exit 1; }; sleep 1
+done
+setsid chroot "$R" /usr/bin/ccci_mdinit 0 </dev/null >/tmp/q10-ccci_mdinit.log 2>&1 &
+n=0
+while [ "$(cat /sys/kernel/ccci/boot | cut -c5)" != 4 ]; do
+ n=$((n+1)); [ "$n" -le 45 ] || { cat /sys/kernel/ccci/boot; echo MD_READY_TIMEOUT; exit 1; }; sleep 2
+done
+protected
+cat /sys/kernel/ccci/boot
+echo Q10_MODEM_READY_PROTECTED_DATA_UNCHANGED

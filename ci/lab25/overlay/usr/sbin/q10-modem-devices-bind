@@ -1,0 +1,14 @@
+#!/bin/sh
+# Explicit character-device allowlist. Never bind MTD, UBI or real block devices.
+set -eu
+case "$(uname -r)" in *-q10-openwrt-modem[123]|*-q10-openwrt-nvmex-P20) ;; *) exit 1;; esac
+R=/tmp/q10-cell/root
+[ -d "$R/dev" ]
+for node in /dev/null /dev/zero /dev/random /dev/urandom /dev/kmsg /dev/ccci* /dev/ttyCMIPC* /dev/ttyC2; do
+ [ -c "$node" ] || continue
+ dest="$R/dev/${node##*/}"
+ if [ ! -e "$dest" ]; then : >"$dest"; fi
+ if ! grep -Fq " $dest " /proc/mounts; then mount --bind "$node" "$dest"; fi
+done
+chroot "$R" /bin/sh -c 'exec 3</dev/null; exec 3<&-'
+echo Q10_MODEM_DEVICE_BINDS_PASS

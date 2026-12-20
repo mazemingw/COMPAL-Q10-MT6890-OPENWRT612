@@ -1,0 +1,12 @@
+#!/bin/sh
+umask 077
+mkdir -p /tmp/q10
+C=/tmp/q10/radio.json
+now=$(date +%s);mtime=$(lua -e 'local s=require("nixio.fs").stat("/tmp/q10/radio.json");print(s and s.mtime or 0)' 2>/dev/null || echo 0)
+if [ $((now-mtime)) -ge 10 ] || [ "$mtime" -gt "$now" ];then
+ (
+  flock -n 9 || exit 0
+  lua /usr/lib/q10/q10-radio.lua --collect >/tmp/q10/radio.json.new && mv /tmp/q10/radio.json.new "$C"
+ ) 9>/tmp/q10/radio-refresh.lock </dev/null >/tmp/q10/radio-refresh.log 2>&1 &
+fi
+if [ -s "$C" ];then cat "$C";else echo '{"ready":false,"note":"正在读取基带状态"}';fi

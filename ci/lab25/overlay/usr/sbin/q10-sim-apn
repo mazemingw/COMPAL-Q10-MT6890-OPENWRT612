@@ -1,0 +1,8 @@
+#!/bin/sh
+code=$(Q10_MIPC_TIMEOUT=3 q10-cell-cli --at_cmd AT+CIMI 2>/dev/null | grep -oE '[0-9]{14,15}' | head -n 1 | cut -c1-5)
+case "$code" in
+ 46000|46002|46004|46007|46008) echo cmnet;;
+ 46001|46006|46009) echo 3gnet;;
+ 46003|46005|46011) echo ctnet;;
+ 46015) echo cbnet;;
+esac

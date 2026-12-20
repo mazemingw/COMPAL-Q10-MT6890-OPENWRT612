@@ -1,0 +1,20 @@
+{
+  "etc/init.d/q10-hardware": "q10-hardware",
+  "etc/init.d/q10-services": "q10-services",
+  "usr/lib/q10/q10-ppe.lua": "ppe.lua",
+  "usr/libexec/q10-ppe-control": "ppe-control",
+  "usr/libexec/rpcd/q10": "q10-rpc",
+  "usr/sbin/q10-autostart": "q10-autostart",
+  "usr/sbin/q10-bench": "q10-bench",
+  "usr/sbin/q10-dvfs": "q10-dvfs",
+  "usr/sbin/q10-ports": "q10-ports",
+  "usr/sbin/q10-role": "q10-role",
+  "usr/sbin/q10-usb-up": "q10-usb-up",
+  "usr/sbin/q10-wait-power": "q10-wait-power",
+  "www/luci-static/resources/view/q10/overview.js": "overview.js",
+  "www/luci-static/resources/view/q10/power.js": "power.js",
+  "www/luci-static/resources/view/q10/ppe.js": "ppe.js",
+  "www/luci-static/resources/view/status/include/10_system.js": "10_system.js",
+  "www/luci-static/resources/view/status/include/16_q10_battery.js": "16_q10_battery.js",
+  "www/luci-static/resources/view/status/include/29_ports.js": "29_ports.js"
+}

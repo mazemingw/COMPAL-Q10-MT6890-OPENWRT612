@@ -1,0 +1,21 @@
+#!/bin/sh
+# Offline comparison with the supplied ORIGINAL image excerpts only.
+# No AT writes, dump files, numbers, NV contents or flash modification.
+set -eu
+check(){
+ for f in /sys/class/mtd/mtd*/name;do
+  [ "$(cat "$f")" = "$1" ] || continue
+  d=$(dirname "$f")
+  [ "$(cat "$d/erasesize")" = 262144 ] && [ "$(cat "$d/size")" = 83886080 ] || { echo geometry;return; }
+  dev=/dev/$(basename "$d")
+  [ -c "$dev" ] || { echo unknown;return; }
+  a=$(dd if="$dev" bs=262144 count=1 2>/dev/null|sha256sum|cut -d' ' -f1)
+  b=$(dd if="$dev" bs=262144 skip=5 count=1 2>/dev/null|sha256sum|cut -d' ' -f1)
+  case "$a:$b" in *e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855*)echo unknown;return;;esac
+  if [ "$a" = a9cc78939c357c58306bb234d4a834de3a96f022f099634e02a6463466a97e97 ] &&
+     [ "$b" = bf353a3a8daaf18ffcbdf8ea2c449582361f26ac2da395584e5b8149758ee2c9 ];then echo match;else echo different;fi
+  return
+ done
+ echo unknown
+}
+printf '{"a":"%s","b":"%s"}\n' "$(check md1img_a)" "$(check md1img_b)"

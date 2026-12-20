@@ -1,0 +1,17 @@
+#!/bin/sh
+# Only used by write-authorized LuCI RPC. No persistent settings.
+set -eu
+deny(){ printf '{"ok":false,"reason":"%s"}\n' "$1"; exit 0; }
+p=/proc/q10_ppe_status
+c=/proc/q10_ppe_enable
+[ -r "$p" ] && [ -w "$c" ] && grep -q '^lab=25 ' "$p" || deny kernel
+case "${1:-}" in
+ start)
+  [ "$(uci -q get 'firewall.@defaults[0].flow_offloading' || echo 0)" = 0 ] || deny software
+  if nft list flowtable inet fw4 ft >/dev/null 2>&1; then deny software; fi
+  grep -q '^stage=[25] errno=0 med_ready=1 bridge_ifindex=[1-9]' "$p" || deny state
+  echo 1 > "$c" || deny driver;;
+ pause) echo 0 > "$c" || deny driver;;
+ *) deny argument;;
+esac
+echo '{"ok":true}'

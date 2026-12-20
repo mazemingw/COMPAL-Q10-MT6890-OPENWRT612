@@ -1,11 +1,21 @@
 /dts-v1/;
 
 / {
+	compal,med-lab = <0x01>;
 	model = "COMPAL CAT Q10";
 	compatible = "mediatek,evb6890v1_64_cpe_nand\0mediatek,mt6890";
 	#address-cells = <0x02>;
 	#size-cells = <0x02>;
 	interrupt-parent = <0x01>;
+
+	ppe@15100000 {
+		compal,usb-downlink = <0x01>;
+		clock-names = "net_sel\0med_sel\0net_500_sel\0med_mcu_sel\0wed_mcu_sel\0net_2x_sel";
+		clocks = <0x06 0xca 0x06 0xcb 0x06 0xd3 0x06 0xd4 0x06 0xd5 0x06 0xd6>;
+		interrupts = <0x00 0x186 0x04 0x00 0x188 0x04>;
+		reg = <0x00 0x15100000 0x00 0x20000>;
+		compatible = "compal,mt6890-ppe-lab";
+	};
 
 	aliases {
 		serial0 = "/serial@11002000";
@@ -328,6 +338,8 @@
 	};
 
 	emimpu@10226000 {
+		dram_end = <0x00 0x7fffffff>;
+		dram_start = <0x00 0x40000000>;
 		compatible = "mediatek,mt6880-emimpu\0mediatek,common-emimpu";
 		reg = <0x00 0x10226000 0x00 0x1000>;
 		mediatek,emi-reg = <0x3f>;
@@ -424,6 +436,7 @@
 	};
 
 	usb@11201000 {
+		usb-role-switch;
 		ranges;
 		#size-cells = <0x02>;
 		#address-cells = <0x02>;
@@ -683,7 +696,13 @@
 		#address-cells = <0x01>;
 		#size-cells = <0x00>;
 
+		typec@47 {
+			reg = <0x47>;
+			compatible = "compal,q10-sgm7220";
+		};
+
 		charger@5b {
+			extcon = <0x0d>;
 			compatible = "compal,q10-rt9467-telemetry";
 			reg = <0x5b>;
 		};

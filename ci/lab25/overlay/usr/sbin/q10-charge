@@ -1,0 +1,3 @@
+#!/bin/sh
+# Obsolete userspace command. Read-only on Lab25.
+exec cat /sys/bus/i2c/devices/4-005b/q10_power/port

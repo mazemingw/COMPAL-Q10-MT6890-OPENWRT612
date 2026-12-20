@@ -17,6 +17,11 @@ echo 1 >/sys/bus/platform/devices/11005000.nfi/store_armed || fail write_gate
 mkdir -p /new_root
 mount -t ubifs ubi0:rootfs /new_root || fail ubifs_mount
 [ -x /new_root/sbin/init ] || fail missing_init
+# The kernel owns the port from probe. Hand explicit UCI overrides to
+# the normal service, without binding or unloading any USB driver.
+if [ -e /new_root/etc/q10/usb2-recovery ] || grep -q fastcharge /new_root/etc/config/q10usb;then
+ echo defer >/sys/bus/i2c/devices/4-005b/q10_power/negotiate || echo Q10_LAB25_CONFIG_DEFER_FAILED
+fi
 echo Q10_DIRECT_UBIFS_ROOT >/dev/console
 umount /proc
 umount /sys

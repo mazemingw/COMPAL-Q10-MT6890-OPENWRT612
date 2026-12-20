@@ -1,0 +1,15 @@
+{
+  "admin/system/q10-power": {
+    "title": "供电管理",
+    "order": 45,
+    "depends": {
+      "acl": [
+        "luci-app-q10"
+      ]
+    },
+    "action": {
+      "type": "view",
+      "path": "q10/power"
+    }
+  }
+}

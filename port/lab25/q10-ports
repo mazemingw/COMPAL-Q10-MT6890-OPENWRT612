@@ -1,0 +1,103 @@
+#!/bin/sh
+. /usr/share/libubox/jshn.sh
+json_init
+mode=$(uci -q get q10usb.main.mode || echo rndis)
+p=/sys/bus/i2c/devices/4-005b/q10_power
+diag=$(cat "$p/port" 2>/dev/null)
+if [ -z "$diag" ] || echo "$diag"|grep -qx phase=busy;then
+ json_add_boolean busy 1
+ json_add_string controller "$diag"
+ json_add_string system_lab Lab25
+ json_dump
+ exit 0
+fi
+json_add_string usb_events "$(dmesg | grep -E 'Lab25 (xHCI|OTG|.*role-start|.*role-ack)|xhci-mtk .*failed' | tail -28)"
+json_add_string modem_power "$(cat /tmp/q10/modem-power 2>/dev/null)"
+json_add_string controller "$diag"
+json_add_string power_telemetry "$(cat "$p/telemetry" 2>/dev/null)"
+json_add_string saved "$mode"
+json_add_string role_mode "$(cat /tmp/q10/usb-boot 2>/dev/null)"
+json_add_string role_state "$(cat /tmp/q10/role-state 2>/dev/null)"
+json_add_string charge_state "$(cat /tmp/q10/charge-state 2>/dev/null)" 
+current=offline
+for f in /sys/kernel/config/usb_gadget/q10/configs/c.1/*.usb0; do
+ if [ -L "$f" ];then current=$(basename "$f" .usb0);break;fi
+done
+if echo "$diag" |grep -qx role=host;then
+ current=offline
+ json_add_boolean host_boot 1
+ if [ -L /sys/bus/platform/devices/11201000.usb/driver ];then
+  for bus in /sys/bus/usb/devices/usb*;do
+   [ -r "$bus/idVendor" ] || continue
+   case "$(readlink -f "$bus")" in */11201000.usb/*/usb[0-9]*|*/11200000.xhci*/usb*) current=host;; esac
+  done
+ fi
+fi
+cc=$(cat /sys/bus/i2c/devices/4-0047/status 2>/dev/null)
+json_add_string attached "$(echo "$cc"|sed -n 's/^attached=//p')"
+json_add_string cc "$(echo "$cc"|sed -n 's/^cc=//p')"
+if [ "$current" != host ];then json_add_string vbus "$(sed -n 's/^vbus_uv=//p' /sys/bus/i2c/devices/4-005b/q10_power/telemetry 2>/dev/null)";fi
+otg=$(cat /sys/bus/i2c/devices/4-005b/q10_power/otg 2>/dev/null)
+json_add_string otg_state "$(echo "$otg"|sed -n 's/^state=//p')"
+
+
+json_add_string system_lab Lab25
+json_add_object otg_diag
+while IFS='=' read -r k v; do
+ case "$k" in
+  control) json_add_string "$k" "$v";;
+  ctrl|limit|cv|lbp_mv|target_uv|olp_ma)
+   case "$v" in ''|-9999) continue;; esac
+   json_add_int "$k" "$v";;
+ esac
+done <<OTG_DATA
+$otg
+OTG_DATA
+json_close_object
+json_add_array devices
+for d in /sys/bus/usb/devices/[0-9]*-*;do
+ [ -r "$d/idVendor" ] || continue
+ json_add_object ''
+ json_add_string id "$(cat "$d/idVendor"):$(cat "$d/idProduct")"
+ json_add_string speed "$(cat "$d/speed")"
+ json_add_string class "$(cat "$d/bDeviceClass")"
+ json_add_array drivers
+ last=""
+ for intf in "$d":*/driver;do
+  [ -L "$intf" ] || continue
+  drv=$(basename "$(readlink "$intf")")
+  [ "$drv" = "$last" ] || json_add_string '' "$drv"
+  last=$drv
+ done
+ json_close_array
+ json_close_object
+done
+json_close_array
+json_add_string mode "$current"
+json_add_string usb_speed "$(cat /sys/class/udc/*/current_speed 2>/dev/null)"
+json_add_string state "$(cat /sys/class/udc/*/state 2>/dev/null)"
+json_add_string wifi5 "$(q10-txpower uap0 status)"
+json_add_string wifi2 "$(q10-txpower muap0 status)"
+json_add_array ports
+for d in /sys/class/net/*; do
+ [ -L "$d/device/driver" ] || continue
+ name=$(basename "$d")
+ path=$(readlink -f "$d/device") || continue
+ case "$path" in */usb[0-9]*/*) ;; *) continue;; esac
+ json_add_object ''
+ json_add_string name "$name"
+ json_add_string bridge "$(basename "$(readlink "$d/master")")"
+ json_add_string id "$(cat "$d/device/../idVendor"):$(cat "$d/device/../idProduct")"
+ json_add_string driver "$(basename "$(readlink "$d/device/driver")")"
+ json_add_string link "$(cat "$d/carrier" 2>/dev/null)"
+ json_add_string speed "$(cat "$d/speed" 2>/dev/null)"
+ json_add_string bus "$(cat "$d/device/../speed" 2>/dev/null)"
+ json_close_object
+done
+json_close_array
+if [ -r /proc/net/nf_conntrack ];then
+ nums=$(awk '/\[HW_OFFLOAD\]/{h++;next}/\[OFFLOAD\]/{s++}END{print s+0,h+0}' /proc/net/nf_conntrack)
+ json_add_int sw "$(echo "$nums" | cut -d' ' -f1)"
+ json_add_int hw "$(echo "$nums" | cut -d' ' -f2)"
+fi
+json_dump

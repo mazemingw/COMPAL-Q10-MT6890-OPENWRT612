@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+[ "$(cat /proc/1/comm)" = procd ]
+grep -q "DISTRIB_RELEASE='25.12.6'" /etc/openwrt_release
+ubus call system board
+[ "$(ubus call network.interface.loopback status | jsonfilter -e '@.up')" = true ]
+uci show system >/tmp/q10-uci-check.txt
+[ -f /lib/q10/q10_nandx_ro.ko ]
+(cd /lib/q10 && sha256sum -c SHA256SUMS)
+echo Q10_OPENWRT_SELFTEST_PASS

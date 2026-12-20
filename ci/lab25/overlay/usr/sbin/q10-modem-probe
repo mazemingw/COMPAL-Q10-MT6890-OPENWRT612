@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+case "$(uname -r)" in *-q10-openwrt-nvmex-P20) ;; *) echo 'Wrong kernel'; exit 1;; esac
+echo '--- CCCI boot state ---'
+[ -r /sys/kernel/ccci/boot ] && cat /sys/kernel/ccci/boot || true
+echo '--- LK handover property size ---'
+wc -c /sys/firmware/devicetree/base/mddriver/ccci,modem_info_v2
+echo '--- CCCI character devices ---'
+ls /dev/ccci* 2>/dev/null || true
+echo '--- network devices ---'
+ip link show
+echo '--- boot diagnostics ---'
+dmesg | grep -Ei 'ccci|ccif|dpmaif|Q10 MD1|modem' | tail -n 110
+echo Q10_MODEM_PROBE_CAPTURED

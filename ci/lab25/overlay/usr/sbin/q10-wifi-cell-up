@@ -1,0 +1,103 @@
+#!/bin/sh
+# Fresh RAM session only. Never stops an existing AP or changes flash storage.
+set -eu
+umask 077
+case "$(uname -r)" in *-q10-openwrt-nvmex-P20) ;; *) echo Wrong_kernel; exit 1;; esac
+[ "$(cat /sys/kernel/ccci/boot | cut -c5)" = 4 ]
+[ -z "$(pidof hostapd)" ] || { echo Existing_AP_requires_review; exit 1; }
+[ ! -e /tmp/q10-cell-wifi-configured ]
+: "${Q10_WIFI_PASSWORD:?Missing WiFi password}"
+: "${Q10_DNS1:?Missing carrier DNS}"
+: "${Q10_DNS2:?Missing carrier DNS}"
+[ "${#Q10_WIFI_PASSWORD}" -ge 8 ] && [ "${#Q10_WIFI_PASSWORD}" -le 63 ]
+printf %s "$Q10_WIFI_PASSWORD" | LC_ALL=C grep -q '[^ -~]' && exit 1
+q10-wifi-driver-up
+iw reg set CN
+for pair in mlan0:4c uap0:4d mmlan0:4e muap0:4f; do
+ name=${pair%:*}; last=${pair#*:}
+ ip link set dev "$name" address "02:6c:c1:3e:cb:$last"
+done
+ip addr replace 192.168.78.1/24 dev muap0
+ip addr replace 192.168.79.1/24 dev uap0
+ip link set muap0 up
+ip link set uap0 up
+cat >/tmp/q10-ap-2g.conf <<EOF
+interface=muap0
+driver=nl80211
+ctrl_interface=/tmp/q10-hostapd-2g
+ssid=Q10-Test-2G
+country_code=CN
+ieee80211d=1
+hw_mode=g
+channel=1
+wmm_enabled=1
+ieee80211n=1
+ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=$Q10_WIFI_PASSWORD
+EOF
+cat >/tmp/q10-ap-5g.conf <<EOF
+interface=uap0
+driver=nl80211
+ctrl_interface=/tmp/q10-hostapd-5g
+ssid=Q10-Test-5G
+country_code=CN
+ieee80211d=1
+hw_mode=a
+channel=149
+wmm_enabled=1
+ieee80211n=1
+ht_capab=[HT40+][SHORT-GI-20][SHORT-GI-40]
+ieee80211ac=1
+vht_capab=[SHORT-GI-80]
+vht_oper_chwidth=1
+vht_oper_centr_freq_seg0_idx=155
+ieee80211ax=1
+he_oper_chwidth=1
+he_oper_centr_freq_seg0_idx=155
+wpa=2
+wpa_key_mgmt=WPA-PSK
+rsn_pairwise=CCMP
+wpa_passphrase=$Q10_WIFI_PASSWORD
+EOF
+uci set firewall.q10_wifi=zone
+uci set firewall.q10_wifi.name=q10_wifi
+uci set firewall.q10_wifi.input=ACCEPT
+uci set firewall.q10_wifi.output=ACCEPT
+uci set firewall.q10_wifi.forward=REJECT
+uci -q delete firewall.q10_wifi.device || true
+uci add_list firewall.q10_wifi.device=muap0
+uci add_list firewall.q10_wifi.device=uap0
+uci set firewall.q10_wifi_cell=forwarding
+uci set firewall.q10_wifi_cell.src=q10_wifi
+uci set firewall.q10_wifi_cell.dest=q10_cell
+fw4 check
+/etc/init.d/firewall reload
+echo 1 >/proc/sys/net/ipv4/ip_forward
+awk '/^# Q10_CELL_WIFI_BEGIN$/{skip=1;next} /^# Q10_CELL_WIFI_END$/{skip=0;next} !skip{print}' /etc/dnsmasq.conf >/tmp/q10-dnsmasq-base
+cat /tmp/q10-dnsmasq-base >/etc/dnsmasq.conf
+cat >>/etc/dnsmasq.conf <<'EOF'
+# Q10_CELL_WIFI_BEGIN
+dhcp-range=set:q10test2g,192.168.78.100,192.168.78.149,255.255.255.0,1h
+dhcp-option=tag:q10test2g,3,192.168.78.1
+dhcp-option=tag:q10test2g,6,192.168.78.1
+dhcp-range=set:q10test5g,192.168.79.100,192.168.79.149,255.255.255.0,1h
+dhcp-option=tag:q10test5g,3,192.168.79.1
+dhcp-option=tag:q10test5g,6,192.168.79.1
+# Q10_CELL_WIFI_END
+EOF
+uci set dhcp.@dnsmasq[0].noresolv=1
+uci -q delete dhcp.@dnsmasq[0].server || true
+uci add_list "dhcp.@dnsmasq[0].server=$Q10_DNS1"
+uci add_list "dhcp.@dnsmasq[0].server=$Q10_DNS2"
+/etc/init.d/dnsmasq restart
+hostapd -B -P /tmp/q10-ap-2g.pid -f /tmp/q10-ap-2g.log /tmp/q10-ap-2g.conf
+hostapd -B -P /tmp/q10-ap-5g.pid -f /tmp/q10-ap-5g.log /tmp/q10-ap-5g.conf
+sleep 5
+hostapd_cli -p /tmp/q10-hostapd-2g -i muap0 status | grep -qx state=ENABLED
+hostapd_cli -p /tmp/q10-hostapd-5g -i uap0 status | grep -qx state=ENABLED
+touch /tmp/q10-cell-wifi-configured
+iw dev
+echo Q10_WIFI_CELL_SHARING_READY

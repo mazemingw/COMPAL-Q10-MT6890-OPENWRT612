@@ -1,0 +1,108 @@
+{
+  "luci-app-q10": {
+    "description": "Q10 modem management",
+    "read": {
+      "ubus": {
+        "q10": [
+          "status",
+          "cpu",
+          "power",
+          "radio",
+          "presets",
+          "control_status",
+          "phone",
+          "traffic",
+          "sms_inbox",
+          "call_status",
+          "ports",
+          "power_config",
+          "md_check",
+          "imei_status",
+          "bench",
+          "build",
+          "ppe_sample"
+        ]
+      }
+    },
+    "write": {
+      "ubus": {
+        "q10": [
+          "redial",
+          "at",
+          "set_bands",
+          "lock_cell",
+          "reset_bands",
+          "reset_cell",
+          "sms_send",
+          "dial",
+          "hangup",
+          "answer",
+          "voice",
+          "usb_mode",
+          "records",
+          "sms_delete",
+          "dtmf",
+          "power_set",
+          "rat_set",
+          "imei_write",
+          "imei_apply",
+          "imei_rollback",
+          "bench_run",
+          "data_on",
+          "data_off",
+          "ppe_start",
+          "ppe_pause",
+          "board_trial",
+          "retry9",
+          "charge_trial"
+        ]
+      }
+    }
+  },
+  "luci-proto-q10cell": {
+    "description": "Q10 cellular configuration",
+    "read": {
+      "uci": [
+        "network"
+      ]
+    },
+    "write": {
+      "uci": [
+        "network"
+      ]
+    }
+  },
+  "luci-app-q10-easytier": {
+    "description": "EasyTier configuration",
+    "read": {
+      "uci": [
+        "easytier"
+      ],
+      "ubus": {
+        "file": [
+          "read"
+        ]
+      },
+      "file": {
+        "/etc/easytier/config.toml": [
+          "read"
+        ]
+      }
+    },
+    "write": {
+      "uci": [
+        "easytier"
+      ],
+      "ubus": {
+        "file": [
+          "write"
+        ]
+      },
+      "file": {
+        "/etc/easytier/config.toml": [
+          "write"
+        ]
+      }
+    }
+  }
+}

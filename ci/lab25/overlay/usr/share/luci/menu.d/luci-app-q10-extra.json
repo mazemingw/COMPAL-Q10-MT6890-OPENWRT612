@@ -1,0 +1,41 @@
+{
+  "admin/system/q10-files": {
+    "title": "文件传输",
+    "order": 44,
+    "action": {
+      "type": "view",
+      "path": "q10/files"
+    },
+    "depends": {
+      "acl": [
+        "luci-q10-files"
+      ]
+    }
+  },
+  "admin/system/q10-terminal": {
+    "title": "命令行终端",
+    "order": 45,
+    "action": {
+      "type": "view",
+      "path": "q10/terminal"
+    },
+    "depends": {
+      "acl": [
+        "luci-q10-terminal"
+      ]
+    }
+  },
+  "admin/network/q10-flow": {
+    "title": "流量加速",
+    "order": 48,
+    "action": {
+      "type": "view",
+      "path": "q10/flow"
+    },
+    "depends": {
+      "acl": [
+        "luci-q10-flow"
+      ]
+    }
+  }
+}
