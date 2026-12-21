@@ -1,0 +1,23 @@
+#!/bin/sh
+# Reference charger runs in the kernel. The gadget's idle state is known
+# here, so request one BC1.2 classification on an unclassified wall input.
+p=/sys/bus/i2c/devices/4-005b/q10_power
+u=/sys/class/udc/11201000.usb
+cc=/sys/bus/i2c/devices/4-0047/status
+idle() {
+ [ -f /tmp/q10/host-boot ] && return 0
+ [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" = 0 ] &&
+ [ "$(cat "$u/state" 2>/dev/null)" = 'not attached' ]
+}
+seen=0
+while sleep 2; do
+ [ -w "$p/recheck" ] || continue
+ a=$(sed -n 's/^attached=//p' "$cc" 2>/dev/null)
+ if [ "$a" != 2 ]; then seen=0; continue; fi
+ [ "$seen" -lt 2 ] && idle || continue
+ case "$(cat "$p/source" 2>/dev/null)" in 0|3) ;; *) continue;; esac
+ sleep 1
+ idle && grep -q '^attached=2$' "$cc" || continue
+ seen=$((seen+1))
+ echo detect >"$p/recheck" 2>/dev/null || :
+done

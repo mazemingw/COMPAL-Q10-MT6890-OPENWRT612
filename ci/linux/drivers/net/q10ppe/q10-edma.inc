@@ -202,6 +202,13 @@ struct qengine {
 };
 static struct qengine engines[2];
 
+static inline bool q10_xmit_once(struct sk_buff *skb)
+{
+	int rc = dev_queue_xmit(skb);
+
+	return net_xmit_eval(rc) == 0;
+}
+
 /* Reinject through br-lan so Linux retains bridge egress and Wi-Fi TX. */
 static bool qdeliver(struct qengine *eng, struct qring *r, u32 idx, u32 len, u32 meta)
 {
@@ -250,7 +257,9 @@ static bool qdeliver(struct qengine *eng, struct qring *r, u32 idx, u32 len, u32
 	skb->protocol = htons(ETH_P_IP);
 	/* Do not recycle uninitialized metadata from the NAPI page. */
 	memset(skb->head, 0, FOE_INFO_LEN);
-	sent = net_xmit_eval(dev_queue_xmit(skb)) == 0;
+	/* dev_queue_xmit consumes skb even on error. net_xmit_eval may
+	 * evaluate its argument twice, so give it only the saved status. */
+	sent = q10_xmit_once(skb);
 	if (sent) atomic64_inc(&qpath_queue[path]);
 done:
 	rcu_read_unlock();

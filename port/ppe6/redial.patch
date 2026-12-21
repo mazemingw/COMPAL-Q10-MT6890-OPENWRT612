@@ -1,0 +1,33 @@
+--- a/lib/netifd/proto/q10cell.sh
++++ b/lib/netifd/proto/q10cell.sh
+@@ -6,6 +6,18 @@
+  proto_config_add_int auth iptype simauto
+  proto_config_add_defaults
+ }
++# Keep netifd responsive to cancellation while spacing failed data calls.
++# No persistent state. Leave registration, APN and successful setup alone.
++q10cell_dial_error() {
++ local code="$2" reason="$3"
++ case "$reason" in
++  ''|*[!0-9]*) reason=unknown;;
++ esac
++ proto_notify_error "$1" "$code"
++ logger -t q10cell "data call failed ($code, result=$reason), waiting 30s before retry"
++ sleep 30
++ return 1
++}
+ proto_q10cell_setup() {
+  local interface="$1" simauto picked apn username password auth iptype ifname addr mask mtu cid result nw n=0
+  json_get_vars apn username password auth iptype simauto
+@@ -35,9 +47,9 @@
+  done
+  json_init;json_add_string apn "$apn";json_add_int ip_type "$iptype";json_add_int roaming_type "$iptype";json_add_int auth_type "$auth";json_add_string user "$username";json_add_string password "$password";json_add_int mtu 1500;json_add_int mode 1;json_add_string interface wan;json_add_string nw_status MIPC_NW_REGISTER_STATE_HOME
+  mkdir -p /tmp/q10
+- q10-cell-cli --data_call_act "$(json_dump)" >/tmp/q10/data-call.json || { proto_notify_error "$interface" DIAL_FAILED;return 1; }
++ q10-cell-cli --data_call_act "$(json_dump)" >/tmp/q10/data-call.json || { q10cell_dial_error "$interface" DIAL_FAILED;return 1; }
+  json_load "$(cat /tmp/q10/data-call.json)";json_get_vars ifname v4_addr v4_mask v4_mtu cid result
+- [ "$result" = 0 ] || { proto_notify_error "$interface" DATA_CALL_REJECTED;return 1; }
++ [ "$result" = 0 ] || { q10cell_dial_error "$interface" DATA_CALL_REJECTED "$result";return 1; }
+  case "$ifname" in ccmni[0-9]|ccmni1[0-9]|ccmni20) ;; *) return 1;;esac
+  ip link set "$ifname" mtu "${v4_mtu:-1500}" up
+  echo 2 >"/proc/sys/net/ipv6/conf/$ifname/accept_ra"

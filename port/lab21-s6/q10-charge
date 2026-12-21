@@ -1,0 +1,274 @@
+#!/bin/sh
+# Q10 P20 Lab21. Never change limits, spoof the source, or access I2C directly.
+set -u
+umask 077
+mkdir -p /tmp/q10
+p=/sys/bus/i2c/devices/4-005b/q10_power
+u=/sys/class/udc/11201000.usb
+cc=/sys/bus/i2c/devices/4-0047/status
+carrier=/sys/class/net/usb0/carrier
+board=0
+paused=0
+active=0
+adopted=0
+seen=0
+owned=0
+n=0
+due=0
+cleared=0
+last=
+note() {
+ if [ "$last" != "$1" ]; then
+  logger -t q10-charge "Lab21-S6 $1"
+  printf '%s\n' "$1" >/tmp/q10/charge-state.new && mv /tmp/q10/charge-state.new /tmp/q10/charge-state
+  last=$1
+ fi
+}
+allowed() {
+ [ ! -e /tmp/q10/role-changing ] || return 1
+ case "$(uci -q get q10usb.main.mode)" in
+  auto|rndis|ecm|ncm) [ ! -f /tmp/q10/host-boot ] || return 1;;
+  host) [ -f /tmp/q10/host-boot ] || return 1;;
+  *) return 1;;
+ esac
+ case "$(uci -q get q10usb.main.fastcharge)" in ''|1) return 0;; *) return 1;; esac
+}
+port() {
+ a=$(sed -n 's/^attached=//p' "$cc" 2>/dev/null)
+ s=$(cat "$p/source" 2>/dev/null)
+ c=$(cat "$carrier" 2>/dev/null)
+ state=$(cat "$u/state" 2>/dev/null)
+}
+ready_source(){ [ "$s" = 4 ] || [ "$s" = 3 ]; }
+candidate(){
+ case "$s" in 0|3|4) return 0;; 6)
+   grep -qx ref_active=1 "$p/telemetry" && return 0
+   # Unclassified source with BC1.2 disabled: allow only redetection.
+   # ready_source() still requires the subsequent stable 3/4 result.
+   [ "$board" = 0 ] && [ ! -f /tmp/q10/host-boot ] &&
+   awk -F= '/^ref_active=0$/{r=1} /^bc12_en=0$/{b=1} /^source_type=6$/{s=1}
+    /^fast_pending=0$/{f=1} /^ref_fault=0$/{a=1} END{exit !(r && b && s && f && a)}' "$p/telemetry" 2>/dev/null;; *) return 1;; esac
+}
+idle() {
+ [ ! -e /tmp/q10/role-changing ] || return 1
+ if [ -f /tmp/q10/host-boot ];then
+  [ "$a" = 2 ] && [ ! -d "$u" ] && grep -qx state=sink "$p/otg" || return 1
+  for dev in /sys/bus/usb/devices/[0-9]*-[1-9]*;do [ ! -e "$dev" ] || return 1; done
+  return 0
+ fi
+ [ "$a" = 2 ] && [ "$c" = 0 ] && [ "$state" = 'not attached' ]
+}
+eligible() {
+ # Mirror the stock kernel limits and reject missing or invalid readings.
+ if [ "$board" = 1 ];then
+  awk -F= -v stage="$1" '
+   $2 ~ /^-?[0-9]+$/ {x[$1]=$2+0}
+   END{
+    if(!("ibat_ua" in x && "charger_junction_decic" in x && "status" in x &&
+         "adc_error" in x && "vbus_uv" in x && "bypass" in x))exit 1
+    if(x["ibat_ua"]!=0 || x["adc_error"] || x["bypass"] || x["status"]==4 ||
+       x["charger_junction_decic"]<0 || x["charger_junction_decic"]>600)exit 1
+    v=x["vbus_uv"]
+    if(stage=="hold")exit !(v>=8100000 && v<=9900000 && x["board_verified"]==1)
+    exit !(v>=4500000 && v<=5500000)
+   }' "$p/telemetry" 2>/dev/null
+  return $?
+ fi
+ awk -F= -v phase="$1" '
+ $2 ~ /^-?[0-9]+$/ { x[$1]=$2+0 }
+ END {
+  if (!("status" in x && "vbus_uv" in x && "vbat_uv" in x &&
+        "ntc_mc" in x && "charger_junction_decic" in x &&
+        "adc_error" in x && "bypass" in x)) exit 1
+  if (!("ibat_ua" in x) || x["ibat_ua"]<=10000 || x["adc_error"] != 0 || x["ntc_mc"]<10000 || x["ntc_mc"]>40000 ||
+      x["charger_junction_decic"]<0 || x["charger_junction_decic"]>700 ||
+      x["vbat_uv"]<3300000 || x["vbat_uv"]>4250000) exit 1
+  v=x["vbus_uv"]
+  if (phase=="hold") exit !(v>=8100000 && v<=9900000 && x["status"]==1 && !x["bypass"])
+  exit !(v>=4500000 && v<=5500000 && x["status"]==1 && !x["bypass"])
+ }' "$p/telemetry" 2>/dev/null
+}
+resume() {
+ if [ "$paused" = 1 ]; then
+  echo connect > "$u/soft_connect" || return 1
+  paused=0
+ fi
+}
+reset_port() {
+ active=0
+ if [ "$owned" = 1 ]; then
+  echo release > "$p/negotiate" || { note 'driver release failed'; return 1; }
+  owned=0
+ fi
+ resume
+}
+trap 'reset_port || :' EXIT
+trap 'exit 0' HUP INT TERM
+# The power driver's telemetry can be cached. Require live CC and source
+# checks before and after the debounce, plus a detached power reading.
+unpowered() {
+ [ "$a" = 0 ] && [ "$s" = 0 ] &&
+ awk -F= '
+  /^vbus_uv=[0-9]+$/ {v=($2+0<4000000)}
+  /^status=2$/ {discharging=1}
+  /^adc_error=0$/ {valid=1}
+  END{exit !(v && discharging && valid)}' "$p/telemetry" 2>/dev/null
+}
+stale() {
+ case "$c:$state" in
+  0:configured|1:configured|1:suspended|1:"not attached") return 0;;
+  *) return 1;;
+ esac
+}
+recover_usb() {
+ [ "$cleared" = 0 ] && stale && [ -w "$u/soft_connect" ] || return 0
+ sleep 1
+ allowed || return 0
+ port
+ unpowered && stale || return 0
+ # No charger transaction on this path. If a cable reappears, leave it alone.
+ port
+ [ "$a" = 0 ] && [ "$s" = 0 ] && stale || return 0
+ cleared=1
+ note "clearing stale USB carrier=$c state=$state"
+ if ! echo disconnect > "$u/soft_connect";then note 'USB disconnect failed';return 1;fi
+ paused=1
+ sleep 1
+ resume || { note 'USB reconnect failed';return 1; }
+ port
+ if [ "$a" = 0 ] && [ "$s" = 0 ] && stale;then note 'USB state still busy';else note 'USB reset complete';fi
+}
+# Negotiation still requires a connected sink and a completely idle gadget.
+try_once() {
+ port
+ idle && allowed && eligible start || return 1
+ candidate || return 1
+ if [ "$paused" = 0 ] && [ ! -f /tmp/q10/host-boot ]; then
+  echo disconnect > "$u/soft_connect" || return 1
+  paused=1
+ fi
+ sleep 2
+ port
+ idle && allowed && eligible start || return 1
+ candidate || return 1
+ owned=1
+ if [ "$board" = 1 ];then
+  if ! echo board-detect > "$p/negotiate";then note 'board test refused';return 1;fi
+ elif ! echo detect > "$p/negotiate"; then note 'detect refused by driver'; return 1; fi
+ # DCD can take up to 1200 ms. Require two consistent idle-source readings.
+ sleep 2
+ port
+ if ! idle || ! ready_source; then note "recheck source=$s attached=$a state=$state"; return 1; fi
+ detected=$s
+ sleep 1
+ port
+ idle && ready_source && [ "$s" = "$detected" ] && allowed && eligible start || return 1
+ if ! echo request9 > "$p/negotiate"; then note 'request refused by driver'; return 1; fi
+ note "request9 source=$s board=$board, waiting for VBUS"
+ for tick in 1 2 3 4 5 6; do
+  sleep 1
+  port
+  idle && ready_source || return 1
+ done
+ allowed && eligible hold && echo keep > "$p/negotiate" || { note '9V not verified or safety check failed'; return 1; }
+ active=1
+ note "verified VBUS $(sed -n 's/^vbus_uv=//p' "$p/telemetry") uV"
+}
+adopt9(){
+ port
+ idle && ready_source && allowed && eligible hold || return 1
+ orig=$s
+ if [ ! -f /tmp/q10/host-boot ];then
+  echo disconnect > "$u/soft_connect" || return 1
+  paused=1
+ fi
+ sleep 2
+ port
+ idle && allowed && [ "$s" = "$orig" ] && eligible hold || return 1
+ owned=1
+ echo adopt > "$p/negotiate" || return 1
+ sleep 3
+ port
+ idle && allowed && [ "$s" = "$orig" ] && eligible hold && echo keep > "$p/negotiate" || return 1
+ active=1
+ note 'verified existing 9V input'
+}
+consume_request(){
+ [ -f "$1" ] || return 1
+ stamp=$(cat "$1")
+ rm -f "$1" || return 1
+ case "$stamp" in ''|*[!0-9]*) return 1;; esac
+ now=$(cut -d. -f1 /proc/uptime)
+ [ "$now" -ge "$stamp" ] && [ "$((now-stamp))" -lt 10 ]
+}
+while sleep 2; do
+ [ -w "$p/negotiate" ] && [ -r "$p/source" ] && [ -r "$cc" ] || { reset_port; note 'waiting for driver'; continue; }
+ # Preserve 5 V classification for wall supplies in host mode and
+ # while there is no positive battery current. Never promote SDP/CDP.
+ port
+ if [ "$a" != 2 ];then seen=0;adopted=0;rm -f /tmp/q10/board9 /tmp/q10/retry9;fi
+ [ "$active" = 1 ] || board=0
+ if [ "$a" = 2 ] && [ "$seen" -lt 2 ] && [ "$owned" = 0 ] &&
+    [ -w "$p/recheck" ] && { [ -f /tmp/q10/host-boot ] || idle; }; then
+  case "$s" in
+   0|3)
+    if ! eligible hold && { ! eligible start || ! allowed; }; then
+     seen=$((seen+1))
+     echo detect > "$p/recheck" 2>/dev/null || :
+     port
+    fi;;
+  esac
+ fi
+ if ! allowed; then reset_port; note 'disabled or changing role'; continue; fi
+ port
+ if [ "$active" = 1 ]; then
+  if idle && ready_source && eligible hold && echo keep > "$p/negotiate"; then continue; fi
+  reset_port || continue
+  board=0
+  note 'session ended'
+ fi
+ if [ "$owned" = 1 ] || [ "$paused" = 1 ]; then reset_port || continue; fi
+ if [ "$a" = 0 ] && [ "$s" = 0 ];then n=0;due=0;board=0;fi
+ if unpowered; then
+  n=0; due=0
+  if [ "$cleared" = 0 ];then note 'unplugged';recover_usb || :;fi
+  continue
+ fi
+ if [ "$a" = 2 ] && [ "$s" != 0 ]; then cleared=0; fi
+ if ! idle; then note "skip attached=$a carrier=$c state=$state"; continue; fi
+ candidate || { note "skip source=$s"; continue; }
+ board=0
+ if [ -e /tmp/q10/board9 ];then
+  asked=$(cat /tmp/q10/board9)
+  rm -f /tmp/q10/board9 || continue
+  case "$asked" in ''|*[!0-9]*) continue;; esac
+  now=$(cut -d. -f1 /proc/uptime)
+  [ "$now" -ge "$asked" ] && [ "$((now-asked))" -lt 10 ] || continue
+  board=1
+  if ! eligible start;then note 'board test refused';board=0;continue;fi
+  note 'board test starting'
+  if ! try_once;then reset_port || :;board=0;fi
+  continue
+ fi
+ if consume_request /tmp/q10/retry9;then
+  due=0;adopted=0
+  if [ "$n" -ge 3 ];then n=2;fi
+  note 'manual verification requested'
+ fi
+ if ready_source && eligible hold;then
+  if [ "$adopted" = 1 ];then note '9V present, automatic verification paused';continue;fi
+  adopted=1
+  if ! adopt9;then reset_port || :;note '9V present, verification failed';fi
+  continue
+ fi
+ if [ "$n" -ge 3 ]; then note 'retry budget exhausted, keep normal charging'; continue; fi
+ if [ "$due" -gt 0 ]; then due=$((due-1)); continue; fi
+ if ! eligible start; then note 'waiting for battery, temperature and charging status'; continue; fi
+ n=$((n+1))
+ case "$n" in 1) due=8;; 2) due=23;; *) due=0;; esac
+ note "attempt=$n initial_source=$s"
+ if ! try_once; then
+  case "$last" in attempt=*) note 'port or power changed during check';; esac
+  reset_port || :
+ fi
+done

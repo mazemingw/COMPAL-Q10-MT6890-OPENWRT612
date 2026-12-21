@@ -1,0 +1,33 @@
+if [ -f /tmp/q10/host-boot ];then
+ current=offline
+ json_add_boolean host_boot 1
+ if [ -d /sys/module/mtu3 ] && [ -d /sys/module/xhci_mtk_hcd ] && [ -L /sys/bus/platform/devices/11201000.usb/driver ];then
+  for bus in /sys/bus/usb/devices/usb*;do
+   [ -r "$bus/idVendor" ] || continue
+   case "$(readlink -f "$bus")" in */11201000.usb/*/usb[0-9]*|*/11200000.xhci*/usb*) current=host;; esac
+  done
+ fi
+fi
+cc=$(cat /sys/bus/i2c/devices/4-0047/status 2>/dev/null)
+json_add_string attached "$(echo "$cc"|sed -n 's/^attached=//p')"
+json_add_string cc "$(echo "$cc"|sed -n 's/^cc=//p')"
+json_add_string vbus "$(sed -n 's/^vbus_uv=//p' /sys/bus/i2c/devices/4-005b/q10_power/telemetry 2>/dev/null)"
+json_add_array devices
+for d in /sys/bus/usb/devices/[0-9]*-*;do
+ [ -r "$d/idVendor" ] || continue
+ json_add_object ''
+ json_add_string id "$(cat "$d/idVendor"):$(cat "$d/idProduct")"
+ json_add_string speed "$(cat "$d/speed")"
+ json_add_string class "$(cat "$d/bDeviceClass")"
+ json_add_array drivers
+ last=""
+ for intf in "$d":*/driver;do
+  [ -L "$intf" ] || continue
+  drv=$(basename "$(readlink "$intf")")
+  [ "$drv" = "$last" ] || json_add_string '' "$drv"
+  last=$drv
+ done
+ json_close_array
+ json_close_object
+done
+json_close_array

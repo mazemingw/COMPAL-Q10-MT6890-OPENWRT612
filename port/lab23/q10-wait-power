@@ -1,0 +1,19 @@
+#!/bin/sh
+# Called under a 30s timeout before enabling the radio.
+p=/sys/bus/i2c/devices/4-005b/q10_power/port
+n=0
+while [ "$n" -lt 30 ];do
+ present=-1
+ ok=0
+ if [ -r "$p" ];then
+  while IFS='=' read -r k v;do
+   case "$k" in presence) present=$v;; supply_ok) ok=$v;; esac
+  done <"$p"
+ fi
+ if [ "$present" = 1 ];then echo battery;exit 0;fi
+ if [ "$present" = 0 ] && [ "$ok" = 1 ];then echo verified-9v;exit 0;fi
+ if [ "$present" != 0 ] && [ "$n" -ge 2 ];then echo unknown;exit 0;fi
+ n=$((n+1))
+ sleep 1
+done
+echo timeout

@@ -1,0 +1,24 @@
+#!/bin/sh
+case "$1" in
+ list)
+  printf '%s\n' '{"open":{"rows":"String","cols":"String"},"io":{"rows":"String","cols":"String","handle":"String","input":"String"},"close":{"handle":"String"}}'
+  exit 0;;
+ call) case "$2" in open|io|close) ;; *) exit 1;;esac;;
+ *) exit 1;;
+esac
+IFS= read -r payload || [ -n "$payload" ] || exit 1
+case "$2" in
+ open) fields=$(printf '%s' "$payload" | jsonfilter -e '@.rows' -e '@.cols');;
+ io) fields=$(printf '%s' "$payload" | jsonfilter -e '@.rows' -e '@.cols' -e '@.handle' -e '@.input');;
+ close) fields=$(printf '0\n0\n';printf '%s' "$payload"|jsonfilter -e '@.handle');;
+esac
+{
+ IFS= read -r QROWS
+ IFS= read -r QCOLS
+ IFS= read -r QHANDLE
+ IFS= read -r QINPUT
+} <<EOF
+$fields
+EOF
+export QROWS QCOLS QHANDLE QINPUT
+/usr/libexec/q10-pty "$2" || printf '{"error":%d}\n' "$?"

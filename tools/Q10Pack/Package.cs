@@ -19,6 +19,8 @@ sealed class Project {
     public string Rom, Hash, OwnNv, OwnHash;
     public string Label => Path.GetFileName(Rom);
     public bool NewLayout;
+    public int LoaderBytes;
+    public string LoaderHash;
 }
 static class Package {
     public static string Downloads {
@@ -36,6 +38,9 @@ static class Package {
         }
     }
     const int LoaderSize=244280;
+    // Exact MT6890 ROM_0 variant. Never infer trust from a length or header.
+    const int AlternateSize=238056;
+    const string AlternateHash="6700f546bf4cd2a39ff6a96d013af0ca7e0faea7815653237e6f3f9b0822be09";
     public const long Length=0x3fefffff;
     public const string Entry="flash-full.xml";
     static readonly Part[] Old=Part.List(Data.Factory), Current=Part.List(Data.Current);
@@ -154,11 +159,20 @@ static class Package {
         CheckSize(f.Length);
         f.Position=0x3fe80000;
         var b=new BinaryReader(f).ReadBytes(0x43000);
-        Check(b.Length==0x43000&&BitConverter.ToUInt32(b,0)==0x50547633&&BitConverter.ToUInt32(b,0x40000)==0x4d505433,"未检测到有效的 Q10 主、副 PMT。请检查回读起始地址、区域与机型。");
+        Check(b.Length==0x43000&&BitConverter.ToUInt32(b,0)==0x50547633&&BitConverter.ToUInt32(b,0x40000)==0x4d505433,"主或副 PMT 标记不符。请核对 NAND-WHOLE 从 0 开始回读，长度 0x3FEFFFFF。请勿用拆包文件拼接替代。");
         p.NewLayout=Match(b,Current);
         Check(p.NewLayout||Match(b,Old),"主、副分区表不一致，或布局不属于这两版 Q10。");
         var parts=p.NewLayout?Current:Old;
-        foreach(var item in parts.Take(2))Check(StreamPart(f,item.Start+0x40000,LoaderSize)==Data.Files["Assets/preloader.bin"],"Preloader 与原厂版本不符，停止处理。");
+        p.LoaderBytes=LoaderSize;
+        p.LoaderHash=Data.Files["Assets/preloader.bin"];
+        if(StreamPart(f,parts[0].Start+0x40000,LoaderSize)!=p.LoaderHash){
+            Check(StreamPart(f,parts[0].Start+0x40000,AlternateSize)==AlternateHash,
+                "未识别的 Preloader。支持原厂版和已核对的 ROM_0 版本，请勿混用其他机器的备份。");
+            p.LoaderBytes=AlternateSize;
+            p.LoaderHash=AlternateHash;
+        }
+        foreach(var item in parts.Take(2))
+            Check(StreamPart(f,item.Start+0x40000,p.LoaderBytes)==p.LoaderHash,"两个 Preloader 副本不一致，请重新回读。");
         // Validate structure only. Calibration and NV content belong to the target.
         var err=NvProblem(f,parts.Single(x=>x.Name=="nvdata").Start);
         if(err!=null){if(p.OwnNv==null)throw new NvError(err);OwnData(p);}
@@ -201,7 +215,7 @@ static class Package {
         fw=fw??Firmware.Latest;
         Check(update||p.Hash!=null,"请先校验备份。");
         string home=Downloads;Space(home,update?220000000:800000000);Directory.CreateDirectory(home);
-        string output=Path.Combine(home,"Q10_P"+fw.Id+(fw.Development?"_"+Firmware.Edition:fw.DualLab?"_PPE_"+Firmware.LabName+"_AB":fw.Lab6?"_PPE_Lab6":"")+(update?"_Update_":"_Full_")+DateTime.Now.ToString("yyyyMMdd_HHmmss")+"_"+Guid.NewGuid().ToString("N").Substring(0,4));
+        string output=Path.Combine(home,"Q10_P"+fw.Id+(fw.Development?"_"+fw.Variant:fw.DualLab?"_PPE_"+Firmware.LabName+"_AB":fw.Lab6?"_PPE_Lab6":"")+(update?"_Update_":"_Full_")+DateTime.Now.ToString("yyyyMMdd_HHmmss")+"_"+Guid.NewGuid().ToString("N").Substring(0,4));
         string tmp=output+"_pending";
         Check(!Directory.Exists(tmp)&&!Directory.Exists(output),"输出目录冲突，请重试。");
         Directory.CreateDirectory(Path.Combine(tmp,"images"));
@@ -210,7 +224,7 @@ static class Package {
             Action<string,string> copy=(src,name)=>{
                 if(!files.ContainsKey(name)){
                     string path=Path.Combine(tmp,name),local=fw.ExternalPath(src);
-                    if(local==null)Export(src,path);
+                    if(local==null)Export(fw.P16Power && src=="Assets/boot.img"?"Assets/boot-p16.img":src,path);
                     else{
                         Check(File.Exists(local)&&new FileInfo(local).Length<=(src=="Assets/boot.img"?0x2000000:0x1de00000),fw.Name+" 镜像大小异常或不存在。");
                         File.Copy(local,path);
@@ -248,7 +262,8 @@ static class Package {
                 Check(verify.Length==45&&activeParts.Length==(fw.Lab6?2:3)&&targets.All(t=>activeParts.Any(x=>(string)x.Element("partition_name")==t.Key&&(string)x.Element("file_name")==t.Value)),"增量分区不匹配");
                 File.WriteAllText(Path.Combine(tmp,"README.txt"),fw.Name+" · 仅限已重排的 44 分区 Q10。不要格式化。仅 Download Only，加载 "+Path.Combine(output,"flash-update.xml")+(fw.Lab6?"。仅供 P20 A 槽启动的本机测试。只写 boot_a 和 rootfs_a，保留 boot_b。内含 R4 快充和 PPE 诊断，硬件绑定默认关闭。尚未上板。":"。只写 boot_a、boot_b、rootfs_a。")+"根分区配置及个人文件将清空，请提前备份。不要移动目录。",Encoding.UTF8);
                 if(fw.DualLab)File.AppendAllText(Path.Combine(tmp,"README.txt"),"\r\n双槽均写入同一个 "+Firmware.LabName+" 内核，原 B 槽会被覆盖。rootfs_a 包含 R4 快充与 PPE 诊断。请在刷机电脑运行生成器。升级后进入系统 → PPE 诊断，按 Ctrl+F5 刷新。硬件绑定默认关闭。",Encoding.UTF8);
-                foreach(var file in new[]{"flash-update.xml","scatter-update.xml","README.txt"})files.Add(file,Sha(Path.Combine(tmp,file)));
+                if(fw.ProfileNote.Length>0)File.AppendAllText(Path.Combine(tmp,"README.txt"),"\r\n"+fw.ProfileNote+"\r\n",Encoding.UTF8);
+            foreach(var file in new[]{"flash-update.xml","scatter-update.xml","README.txt"})files.Add(file,Sha(Path.Combine(tmp,file)));
                 foreach(var item in files)Check(Sha(Path.Combine(tmp,item.Key))==item.Value,"增量镜像校验失败 "+item.Key);
                 File.WriteAllLines(Path.Combine(tmp,"SHA256SUMS"),files.Select(x=>x.Value+"  "+x.Key.Replace('\\','/')),Encoding.ASCII);
                 Status(100,"增量包校验通过");Directory.Move(tmp,output);return output;
@@ -261,8 +276,8 @@ static class Package {
                     string name=@"images\"+d.Name+".img",source="ROM";
                     if(i<2){
                         name=@"images\preloader.bin";source="ROM-SV5";
-                        if(i==0)files.Add(name,StreamPart(f,src.Start+0x40000,LoaderSize,Path.Combine(tmp,name)));
-                        Check(files[name]==Data.Files["Assets/preloader.bin"],"引导文件校验失败");
+                        if(i==0)files.Add(name,StreamPart(f,src.Start+0x40000,p.LoaderBytes,Path.Combine(tmp,name)));
+                        Check(files[name]==p.LoaderHash,"引导文件校验失败");
                     }else if(d.Name=="nvdata"&&p.OwnNv!=null){
                         source="DEVICE-READBACK";files.Add(name,OwnData(p,Path.Combine(tmp,name)));
                     }else if(fw.Lab6&&d.Name=="boot_b"){
@@ -293,7 +308,8 @@ static class Package {
                 "\r\n本包固定路径 "+output+@"\flash-full.xml"+
                 (fw.DualLab?"\r\nA、B 槽均写入 PPE "+Firmware.LabName+"。根卷含 R4 快充和 PPE 诊断。已重排设备请用增量包。":fw.Lab6?"\r\n实验版，尚未上板。A 槽为 PPE Lab6，B 槽为普通 P20。根卷含 R4 快充和 PPE 诊断。已重排设备日常更新请用增量包。":"")+
                 "\r\n不要移动目录。仅适用于所选备份对应的设备。格式化前先确认备份可读，按原 Q10 重排刷机步骤操作。完成手动格式化后使用 Download Only，44 项全选。PMT 由 DA 建立。"+
-                "\r\n不迁移旧系统配置或 user_data 文件。保留原始备份。无线 CAT-Q10-2.4G / CAT-Q10-5G，密码 12345678。后台 root / password。USB 192.168.77.1。"+(fw.Id=="16"||fw.Lab6||fw.DualLab||fw.Development?"Wi-Fi 和 LAN 共用此地址。":"Wi-Fi 192.168.78.1 或 192.168.79.1。"),Encoding.UTF8);
+                "\r\n不迁移旧系统配置或 user_data 文件。保留原始备份。无线 "+(fw.ProfileNote.Length>0?"CAT-Q10-5G":"CAT-Q10-2.4G / CAT-Q10-5G")+"，密码 12345678。后台 root / password。USB 192.168.77.1。"+(fw.Id=="16"||fw.Lab6||fw.DualLab||fw.Development?"Wi-Fi 和 LAN 共用此地址。":"Wi-Fi 192.168.78.1 或 192.168.79.1。"),Encoding.UTF8);
+            if(fw.ProfileNote.Length>0)File.AppendAllText(Path.Combine(tmp,"README.txt"),"\r\n"+fw.ProfileNote+"\r\n",Encoding.UTF8);
             foreach(string name in new[]{Entry,"scatter-full.xml","partitions.csv","README.txt"})files.Add(name,Sha(Path.Combine(tmp,name)));
             File.WriteAllLines(Path.Combine(tmp,"SHA256SUMS"),files.Select(x=>x.Value+"  "+x.Key.Replace('\\','/')),Encoding.ASCII);
             ValidateOutput(tmp,output,p,fw);
@@ -329,11 +345,13 @@ static class Package {
                 string expected=loader?"preloader.bin":fw.Lab6&&key=="boot_b"?"boot-p20.img":boot?"boot.img":key=="rootfs_a"?"rootfs.ubi":key+".img";
                 Check(name==@"images\"+expected&&files.ContainsKey(name)&&new FileInfo(Path.Combine(dir,name)).Length<=Number(x,"partition_size"),"分区文件错误 "+name);
                 if(key=="nvdata"&&p.OwnNv!=null)Check(OwnData(p)==files[name],"原机补充回读不一致");
-                else if(!loader&&!boot&&key!="rootfs_a")
+                else if(loader)
+                    Check(files[name]==p.LoaderHash && StreamPart(f,part.Start+0x40000,p.LoaderBytes)==files[name],"引导与本机回读不符");
+                else if(!boot&&key!="rootfs_a")
                     Check(StreamPart(f,part.Start,part.Size)==files[name],"镜像与备份原分区不一致 "+key);
             }
         }
-        foreach(var asset in new[]{"preloader.bin","boot.img","rootfs.ubi","DA_Q10_FULL_RECOVERY.bin"})
+        foreach(var asset in new[]{"boot.img","rootfs.ubi","DA_Q10_FULL_RECOVERY.bin"})
             Check(files[asset.StartsWith("DA_")?asset:@"images\"+asset]==fw.Hash("Assets/"+asset),"固件版本不匹配");
         Check(File.ReadAllText(Path.Combine(dir,"README.txt")).Contains(p.Hash),"项目与刷机包不匹配。");
     }

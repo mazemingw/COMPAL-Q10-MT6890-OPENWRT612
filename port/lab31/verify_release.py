@@ -1,0 +1,74 @@
+"""Read-only post-build checks for both actual outputs of Q10Pack."""
+from pathlib import Path
+import hashlib,sys,xml.etree.ElementTree as et,json
+s=Path(__file__).resolve().parent
+root=s.parents[1]
+o=root/'out/lab31'
+def sha(f):
+ h=hashlib.sha256()
+ with f.open('rb') as stream:
+  while (b:=stream.read(2**20)):h.update(b)
+ return h.hexdigest()
+def read(p):return p.read_text(encoding='utf-8-sig').strip()
+assert __debug__
+layout=json.loads((root/'layouts/compal-cat-q10-nand-v1.json').read_bytes())['partitions']
+assert len(layout)==44
+for v in ['update','full']:
+ d=Path(read(o/('test-'+v+'.txt')))
+ assert d.parent.samefile(Path.home()/'Downloads') and d.name.startswith('Q10_P20_Lab31_'+v.capitalize()+'_')
+ entry=et.parse(d/('flash-'+v+'.xml'))
+ assert Path(entry.findtext('dagent')).samefile(d/'DA_Q10_FULL_RECOVERY.bin')
+ scatter=d/('scatter-'+v+'.xml')
+ assert Path(entry.findtext('scatter')).samefile(scatter)
+ parts=et.parse(scatter).findall('.//partition_index')
+ assert len(parts)==45 and parts[-1].findtext('is_download')=='false'
+ count=0
+ for part,ref in zip(parts,layout):
+  name=part.findtext('partition_name')
+  assert name==ref['name']
+  assert ref['offset']==int(part.findtext('linear_start_addr'),0)==int(part.findtext('physical_start_addr'),0)
+  assert ref['bytes']==int(part.findtext('partition_size'),0)
+  enabled=part.findtext('is_download')=='true'
+  assert enabled==(v=='full' or name in ['boot_a','boot_b','rootfs_a'])
+  if not enabled:continue
+  count+=1
+  img=d/part.findtext('file_name')
+  assert img.is_file() and 0<img.stat().st_size<=ref['bytes']
+  if name in ['boot_a','boot_b','rootfs_a']:
+   assert sha(img)==read(s/('boot.sha256' if name.startswith('boot') else 'rootfs.sha256'))
+ sums=read(d/'SHA256SUMS').splitlines()
+ for line in sums:
+  digest,name=line.split('  ',1)
+  assert sha(d/name)==digest
+ print(d.name,count,'partitions',len(sums),'files verified')
+ assert count==(44 if v=='full' else 3)
+print('Image',sha(o/'Image'))
+print('Signed boot',read(s/'boot.sha256'))
+print('Rootfs',read(s/'rootfs.sha256'))
+print('EXE',sha(root/'out/q10pack/Q10Pack-P20-Lab31.exe'))
+assert (o/'power.js').read_bytes()==(s/'power.js').read_bytes()
+assert b'Lab31 built-in MTU3 ready' in (o/'Image').read_bytes() and b'bc12-recover' in (o/'Image').read_bytes()
+for c in ['Q10_RT9467','USB_MTU3','USB_MTU3_DUAL_ROLE','USB_XHCI_MTK','PHY_MTK_TPHY','SPMI_MTK_PMIF']:
+ assert 'CONFIG_'+c+'=y' in read(o/'config')
+initcalls='\n'.join(line for line in read(o/'builtin.log').splitlines() if '__initcall' in line)
+seq=[initcalls.index(n) for n in ('mtk_tphy_driver_init','mtk_spmi_driver_init','q10_sgm7220_driver_init','q10_power_driver_init','q10_mtu3_init')]
+assert sorted(seq)==seq and initcalls.index('xhci_mtk_init')<seq[-1]
+assert 'ARM64 early init' in read(o/'test.log')
+assert 'q10_power_driver_init' in read(o/'builtin.log')
+assert 'Lab31 early sink and handoff passed' in read(o/'test.log')
+assert 'Lab31 modem power tests passed' in read(o/'test.log')
+assert 'CoreMark idle gating' in read(o/'test.log')
+assert read(o/'qpoll_rx.asm').count('<__dev_queue_xmit>') == 1
+assert 'EDMA tail gate OK' in read(o/'test.log')
+assert (o/'ppe.js').read_bytes()==(s/'ppe.js').read_bytes()
+assert b'tail_queued=' in (o/'Image').read_bytes()
+assert 'PPE continuous operation' in read(o/'test.log')
+assert 'Controller mode' in read(o/'test.log')
+assert (o/'flow.js').read_bytes()==(s/'flow.js').read_bytes()
+assert '<q10_ppe_defer>' in read(o/'flow.asm')
+for marker in (b'tail_control=', b'first_code=', b'tx_pressure=', b'lab=31 '):
+ assert marker in (o/'Image').read_bytes()
+assert '44/44, 512 limit, 48 overflow, 100 short controls' in read(o/'test.log')
+assert json.loads(read(o/'qemu-placement-test.json'))['placement_probe']['original_image_sha256']==sha(o/'Image')
+assert json.loads(read(o/'qemu-placement-test.json'))['passed']
+print('LAB31_RELEASE_OK')

@@ -1,0 +1,46 @@
+#!/bin/sh
+# Never negotiate on an enumerating data port, OTG source, or unclassified supply.
+set -u
+mkdir -p /tmp/q10
+set -- /sys/bus/i2c/devices/*/q10_power
+p=$1
+[ -w "$p/negotiate" ] || exit 0
+mode=$(uci -q get q10usb.main.mode)
+[ "$mode" != host ] && [ "$(uci -q get q10usb.main.fastcharge)" != 0 ] || exit 0
+idle(){
+ set -- /sys/class/udc/*/state
+ [ "$#" = 1 ] && [ "$(cat "$1" 2>/dev/null)" = "not attached" ]
+}
+release(){ echo release > "$p/negotiate"; }
+trap 'release;exit 0' TERM INT
+release
+seen=0
+sleep 5
+while sleep 3;do
+ v=$(sed -n 's/^vbus_uv=//p' "$p/telemetry")
+ if ! idle || [ -z "$v" ] || [ "$v" -lt 4000000 ];then
+  release;seen=0;continue
+ fi
+ if [ "$seen" = 1 ];then
+  if ! awk -F= '/^ntc_mc=/{t=($2>=10000&&$2<=40000)}/^charger_junction_decic=/{j=($2>=0&&$2<=700)}/^status=/{c=($2==1)}END{exit !(t&&j&&c)}' "$p/telemetry";then release;fi
+  continue
+ fi
+ [ "$v" -le 5500000 ] || continue
+ sleep 2
+ idle || continue
+ echo detect >"$p/negotiate" 2>/dev/null || { sleep 15;continue; }
+ seen=1
+ sleep 2
+ if ! idle || [ "$(cat "$p/source")" != 4 ];then release;continue;fi
+ sleep 1
+ if ! idle || ! echo request9 >"$p/negotiate";then release;continue;fi
+ logger -t q10-charge 'Dedicated charging port, requested 9 V'
+ sleep 6
+ v=$(sed -n 's/^vbus_uv=//p' "$p/telemetry")
+ if ! idle || [ -z "$v" ] || [ "$v" -lt 8100000 ] || [ "$v" -gt 9900000 ];then
+  release
+  logger -t q10-charge "9 V unconfirmed ($v uV), released negotiation"
+ else
+  logger -t q10-charge "VBUS measured $v uV"
+ fi
+done

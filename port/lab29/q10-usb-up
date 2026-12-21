@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+case "$(uname -r)" in *-q10-openwrt-nvmex-P20) ;; *) echo 'Wrong kernel version';exit 1;;esac
+mkdir -p /tmp/q10
+p=/sys/bus/i2c/devices/4-005b/q10_power
+if [ -e /sys/kernel/config/usb_gadget/q10/UDC ] && grep -qx ready=1 "$p/port";then exit 0;fi
+if [ ! -s /tmp/q10/usb-boot ];then
+ (uci -q get q10usb.main.mode || echo rndis) >/tmp/q10/usb-boot
+fi
+mode=$(cat /tmp/q10/usb-boot)
+n=0
+while [ "$n" -lt 8 ] && [ -z "$(ls /sys/class/udc)" ];do sleep 1;n=$((n+1));done
+udc=$(ls /sys/class/udc | head -n 1)
+[ -n "$udc" ] || { echo 'USB controller unavailable';exit 1; }
+if [ "$mode" != host ] && [ ! -e /sys/kernel/config/usb_gadget/q10/UDC ];then q10-usb-config "$udc";fi
+case "$mode" in auto) m=0;; host) m=2;; *) m=1;; esac
+case "$(uci -q get q10usb.main.fastcharge)" in ''|1) fast=1;; *) fast=0;; esac
+echo "ready $m $fast" >"$p/negotiate"

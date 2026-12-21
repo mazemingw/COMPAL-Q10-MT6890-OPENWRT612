@@ -1,0 +1,26 @@
+#!/bin/sh /etc/rc.common
+START=15
+boot() {
+ /usr/sbin/q10-wifi-driver-up >>/tmp/q10-hardware.log 2>&1 || logger -t q10 'WiFi driver setup failed'
+ iw reg reload 2>/dev/null; iw reg set CN
+ insmod /lib/q10/q10_cpu_clock.ko 2>/dev/null || true
+ insmod /lib/q10/q10_rate.ko 2>/dev/null || logger -t q10 'CPU rate unavailable'
+ [ ! -f /lib/q10/q10_lvts.ko ] || insmod /lib/q10/q10_lvts.ko 2>/dev/null || logger -t q10 'CPU thermal sensor probe failed'
+ insmod /lib/q10/q10_impe_clock.ko 2>/dev/null || true
+ if [ -f /lib/q10/q10_i2c_sdk.ko ];then
+  if [ -L /sys/bus/platform/devices/11c44000.i2c/driver ] && [ "$(basename "$(readlink /sys/bus/platform/devices/11c44000.i2c/driver)")" = i2c-mt65xx ];then
+   echo 11c44000.i2c >/sys/bus/platform/drivers/i2c-mt65xx/unbind
+  fi
+  if ! insmod /lib/q10/q10_i2c_sdk.ko 2>/dev/null;then
+   [ -L /sys/bus/platform/devices/11c44000.i2c/driver ] || echo 11c44000.i2c >/sys/bus/platform/drivers/i2c-mt65xx/bind
+  fi
+ fi
+ insmod /lib/q10/q10_sgm7220.ko 2>/dev/null || logger -t q10 'Type-C orientation probe failed'
+ case "$(uci -q get q10usb.main.mode)" in
+  auto) mode=0;; host) mode=2;; *) mode=1;;
+ esac
+ case "$(uci -q get q10usb.main.fastcharge)" in ''|1) fast=1;; *) fast=0;; esac
+ [ -d /sys/module/q10_power ] || insmod /lib/q10/q10_power.ko mode="$mode" fast="$fast" || logger -t q10 'Power probe failed'
+ /usr/sbin/q10-usb-up >>/tmp/q10-hardware.log 2>&1 || logger -t q10 'USB setup failed'
+}
+start() { boot; }

@@ -1,0 +1,165 @@
+#!/bin/sh
+# Q10 P20 Lab9. Never change limits, spoof the source, or access I2C directly.
+set -u
+umask 077
+mkdir -p /tmp/q10
+p=/sys/bus/i2c/devices/4-005b/q10_power
+u=/sys/class/udc/11201000.usb
+cc=/sys/bus/i2c/devices/4-0047/status
+carrier=/sys/class/net/usb0/carrier
+paused=0
+active=0
+owned=0
+n=0
+due=0
+cleared=0
+last=
+note() {
+ if [ "$last" != "$1" ]; then
+  logger -t q10-charge "Lab9 $1"
+  printf '%s\n' "$1" >/tmp/q10/charge-state.new && mv /tmp/q10/charge-state.new /tmp/q10/charge-state
+  last=$1
+ fi
+}
+allowed() {
+ [ ! -f /tmp/q10/host-boot ] || return 1
+ case "$(uci -q get q10usb.main.mode)" in rndis|ecm|ncm) ;; *) return 1;; esac
+ case "$(uci -q get q10usb.main.fastcharge)" in ''|1) return 0;; *) return 1;; esac
+}
+port() {
+ a=$(sed -n 's/^attached=//p' "$cc" 2>/dev/null)
+ s=$(cat "$p/source" 2>/dev/null)
+ c=$(cat "$carrier" 2>/dev/null)
+ state=$(cat "$u/state" 2>/dev/null)
+}
+idle() {
+ [ "$a" = 2 ] && [ "$c" = 0 ] && [ "$state" = 'not attached' ]
+}
+eligible() {
+ # Mirror the stock kernel limits and reject missing or invalid readings.
+ awk -F= -v phase="$1" '
+ $2 ~ /^-?[0-9]+$/ { x[$1]=$2+0 }
+ END {
+  if (!("status" in x && "vbus_uv" in x && "vbat_uv" in x &&
+        "ntc_mc" in x && "charger_junction_decic" in x &&
+        "adc_error" in x && "bypass" in x)) exit 1
+  if (x["adc_error"] != 0 || x["ntc_mc"]<10000 || x["ntc_mc"]>40000 ||
+      x["charger_junction_decic"]<0 || x["charger_junction_decic"]>700 ||
+      x["vbat_uv"]<3300000 || x["vbat_uv"]>4250000) exit 1
+  v=x["vbus_uv"]
+  if (phase=="hold") exit !(v>=8100000 && v<=9900000 && x["status"]==1 && !x["bypass"])
+  exit !(v>=4500000 && v<=5500000 && x["status"]==1 && !x["bypass"])
+ }' "$p/telemetry" 2>/dev/null
+}
+resume() {
+ if [ "$paused" = 1 ]; then
+  echo connect > "$u/soft_connect" || return 1
+  paused=0
+ fi
+}
+reset_port() {
+ active=0
+ if [ "$owned" = 1 ]; then
+  echo release > "$p/negotiate" || { note 'driver release failed'; return 1; }
+  owned=0
+ fi
+ resume
+}
+trap 'reset_port || :' EXIT
+trap 'exit 0' HUP INT TERM
+# The power driver's telemetry can be cached. Require live CC and source
+# checks before and after the debounce, plus a detached power reading.
+unpowered() {
+ [ "$a" = 0 ] && [ "$s" = 0 ] &&
+ awk -F= '
+  /^vbus_uv=[0-9]+$/ {v=($2+0<4000000)}
+  /^status=2$/ {discharging=1}
+  /^adc_error=0$/ {valid=1}
+  END{exit !(v && discharging && valid)}' "$p/telemetry" 2>/dev/null
+}
+stale() {
+ case "$c:$state" in
+  0:configured|1:configured|1:suspended|1:"not attached") return 0;;
+  *) return 1;;
+ esac
+}
+recover_usb() {
+ [ "$cleared" = 0 ] && stale && [ -w "$u/soft_connect" ] || return 0
+ sleep 1
+ allowed || return 0
+ port
+ unpowered && stale || return 0
+ # No charger transaction on this path. If a cable reappears, leave it alone.
+ port
+ [ "$a" = 0 ] && [ "$s" = 0 ] && stale || return 0
+ cleared=1
+ note "clearing stale USB carrier=$c state=$state"
+ if ! echo disconnect > "$u/soft_connect";then note 'USB disconnect failed';return 1;fi
+ paused=1
+ sleep 1
+ resume || { note 'USB reconnect failed';return 1; }
+ port
+ if [ "$a" = 0 ] && [ "$s" = 0 ] && stale;then note 'USB state still busy';else note 'USB reset complete';fi
+}
+# Negotiation still requires a connected sink and a completely idle gadget.
+try_once() {
+ port
+ idle && allowed && eligible start || return 1
+ case "$s" in 3|4) ;; *) return 1;; esac
+ if [ "$paused" = 0 ]; then
+  echo disconnect > "$u/soft_connect" || return 1
+  paused=1
+ fi
+ sleep 2
+ port
+ idle && allowed && eligible start || return 1
+ case "$s" in 3|4) ;; *) return 1;; esac
+ owned=1
+ if ! echo detect > "$p/negotiate"; then note 'detect refused by driver'; return 1; fi
+ # DCD can take up to 1200 ms. Require two stable DCP readings.
+ sleep 2
+ port
+ if ! idle || [ "$s" != 4 ]; then note "recheck source=$s attached=$a state=$state"; return 1; fi
+ sleep 1
+ port
+ idle && [ "$s" = 4 ] && allowed && eligible start || return 1
+ if ! echo request9 > "$p/negotiate"; then note 'request refused by driver'; return 1; fi
+ note 'confirmed DCP, waiting for VBUS'
+ for tick in 1 2 3 4 5 6; do
+  sleep 1
+  port
+  idle && [ "$s" = 4 ] || return 1
+ done
+ allowed && eligible hold || { note '9V not verified or safety check failed'; return 1; }
+ active=1
+ note "verified VBUS $(sed -n 's/^vbus_uv=//p' "$p/telemetry") uV"
+}
+while sleep 2; do
+ [ -w "$p/negotiate" ] && [ -r "$p/source" ] && [ -r "$cc" ] || { reset_port; note 'waiting for driver'; continue; }
+ if ! allowed; then reset_port; note 'disabled or host mode'; continue; fi
+ port
+ if [ "$active" = 1 ]; then
+  if idle && [ "$s" = 4 ] && eligible hold; then continue; fi
+  reset_port || continue
+  note 'session ended'
+ fi
+ if [ "$owned" = 1 ] || [ "$paused" = 1 ]; then reset_port || continue; fi
+ if unpowered; then
+  n=0; due=0
+  if [ "$cleared" = 0 ];then note 'unplugged';recover_usb || :;fi
+  continue
+ fi
+ if [ "$a" = 2 ] && [ "$s" != 0 ]; then cleared=0; fi
+ if ! idle; then note "skip attached=$a carrier=$c state=$state"; continue; fi
+ case "$s" in 3|4) ;; *) note "skip source=$s"; continue;; esac
+ if [ "$n" -ge 3 ]; then note 'retry budget exhausted, keep normal charging'; continue; fi
+ if [ "$due" -gt 0 ]; then due=$((due-1)); continue; fi
+ if ! eligible start; then note 'waiting for battery, temperature and charging status'; continue; fi
+ n=$((n+1))
+ case "$n" in 1) due=8;; 2) due=23;; *) due=0;; esac
+ note "attempt=$n initial_source=$s"
+ if ! try_once; then
+  case "$last" in attempt=*) note 'port or power changed during check';; esac
+  reset_port || :
+ fi
+done

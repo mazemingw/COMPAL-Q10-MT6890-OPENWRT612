@@ -1,0 +1,76 @@
+#!/bin/sh
+# Lab28 CPUFreq. One single-start procd instance independent of CoreMark.
+umask 077
+dir=/tmp/q10
+flag=/etc/q10/dvfs-pending
+policy=/sys/devices/system/cpu/cpufreq/policy0
+params=/sys/module/q10_dvfs/parameters
+digest=6fcce925ff50cf8b6473f1c2f1236e479c3a2ecf18e487f12863673ab01236a8
+report() {
+ printf '%s\n' "$1" >"$dir/dvfs-status"
+ logger -t q10-dvfs "$1"
+}
+skip() { report "$1"; exit 0; }
+healthy() {
+ [ "$(cat "$params/ready")" = Y ] &&
+ [ "$(cat "$params/error")" = 0 ] &&
+ [ "$(cat "$policy/scaling_driver")" = q10-mcupm ] &&
+ [ "$(cat "$params/confirmed")" -ge 3 ]
+}
+boot=$(cat /proc/sys/kernel/random/boot_id 2>/dev/null)
+token="Lab28 $boot"
+case "$1" in
+ clean-stop)
+  # Only an orderly shutdown of this verified boot may shorten probation.
+  [ -n "$boot" ] && [ -f "$flag" ] &&
+   [ "$(cat "$flag")" = "$token" ] &&
+   [ "$(cat "$dir/dvfs-status")" = running ] && healthy || exit 0
+  rm -f "$flag" && sync
+  exit $?;;
+ status)
+  cat "$dir/dvfs-status" 2>/dev/null || echo waiting
+  for f in "$params"/ready "$params"/error "$params"/confirmed "$params"/last_index "$policy"/scaling_driver "$policy"/scaling_governor "$policy"/scaling_min_freq "$policy"/scaling_max_freq "$policy"/scaling_available_frequencies /sys/module/q10_rate/parameters/active_khz;do
+   if [ -r "$f" ]; then printf '%s=%s\n' "$(basename "$f")" "$(cat "$f")";fi
+  done
+  exit 0;;
+ auto) ;;
+ *) echo "usage: q10-dvfs status" >&2;exit 1;;
+esac
+mkdir -p "$dir" || exit 1
+mkdir "$dir/dvfs-once" 2>/dev/null || exit 0
+[ ! -e /etc/q10/dvfs-off ] || skip disabled
+[ ! -e "$flag" ] || skip recovery
+report waiting
+sleep 25
+[ ! -e "$policy" ] || skip occupied
+[ "$(cat /sys/devices/system/cpu/online)" = 0-3 ] || skip platform
+case " $(cat /proc/cmdline) " in
+ *" bootslot=a "*) slot=a; part=22;;
+ *" bootslot=b "*) slot=b; part=34;;
+ *) skip firmware;;
+esac
+grep -qx "mtd$part: 00100000 00040000 \"mcupm_$slot\"" /proc/mtd || skip firmware
+echo "$digest  /dev/mtd${part}ro" | sha256sum -c - >/dev/null 2>&1 || skip firmware
+for z in 0 1;do
+ t=$(cat "/sys/class/thermal/thermal_zone$z/temp") || skip sensor
+ [ "$t" -ge 0 ] && [ "$t" -lt 50000 ] || skip warm
+done
+khz=$(cat /sys/module/q10_rate/parameters/active_khz) || skip clock
+[ "$khz" -ge 970000 ] && [ "$khz" -le 1030000 ] || skip clock
+[ -n "$boot" ] || skip guard
+( set -C; echo "$token" >"$flag" ) || skip guard
+sync || skip guard
+report starting
+insmod /lib/q10/q10_dvfs.ko ceiling=15 || skip failed
+healthy || skip failed
+report running
+# Keep the recovery marker through two minutes of initial load.
+n=0
+while [ "$n" -lt 24 ];do
+ sleep 5
+ healthy || skip failed
+ n=$((n+1))
+done
+rm -f "$flag" || skip guard
+sync
+report ready

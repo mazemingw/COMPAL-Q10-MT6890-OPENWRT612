@@ -1,7 +1,7 @@
 #!/bin/sh
 . /usr/share/libubox/jshn.sh
 case "$1" in
-  list) echo '{"status":{},"ports":{},"usb_mode":{"mode":"String"},"cpu":{},"power":{},"radio":{},"phone":{},"records":{"kind":"String","op":"String","id":0},"sms_delete":{"proofs":"String"},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":0,"arfcn":0,"pci":0},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"},"dtmf":{"key":"String"},"dial":{"number":"String"},"answer":{},"voice":{"op":"String","token":"String","pcm":"String"},"hangup":{},"call_status":{}}';exit 0;;
+  list) echo '{"status":{},"ports":{},"usb_mode":{"mode":"String"},"cpu":{},"power":{},"radio":{},"phone":{},"records":{"kind":"String","op":"String","id":0},"sms_delete":{"proofs":"String"},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":0,"arfcn":0,"pci":0},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"},"dtmf":{"key":"String"},"dial":{"number":"String"},"answer":{},"voice":{"op":"String","token":"String","pcm":"String"},"hangup":{},"call_status":{},"imei_status":{},"imei_write":{"imei":"String"},"imei_apply":{},"imei_rollback":{}}';exit 0;;
  call) method="$2";; *) exit 1;;
 esac
 case "$method" in
@@ -58,5 +58,9 @@ case "$method" in
   printf %s "$command" | LC_ALL=C grep -q '[[:cntrl:]]' && { echo '{"error":"命令不能包含控制字符"}';exit 0; }
   response=$(q10-cell-cli --at_cmd "$command" 2>&1);code=$?
   json_init;json_add_int code "$code";json_add_string response "$response";json_dump;;
+ imei_status) exec /usr/sbin/q10-imei status;;
+ imei_write) exec /usr/sbin/q10-imei write;;
+ imei_apply) exec /usr/sbin/q10-imei apply;;
+ imei_rollback) exec /usr/sbin/q10-imei rollback;;
  *) echo '{}';;
 esac

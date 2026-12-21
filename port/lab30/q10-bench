@@ -1,0 +1,110 @@
+#!/bin/sh
+# Rootfs is replaced on flash. Never migrate this marker with UCI backups.
+umask 077
+mkdir -p /tmp/q10
+cd /tmp/q10 || exit 1
+cache=/usr/lib/q10/.coremark-P20-Lab30
+publish() {
+ printf '%s\n' "$1" >coremark.tmp && mv coremark.tmp coremark.json
+}
+cached() {
+ [ -f "$cache" ] || return 1
+ if grep -Eq '^\{"state":"done","threads":4,"score":[0-9]+[.][0-9]+\}$' "$cache";then cat "$cache"
+ elif grep -Eq '^\{"state":"interrupted"\}$|^\{"state":"failed","reason":"[a-z]+"\}$' "$cache";then cat "$cache"
+ else echo '{"state":"failed"}';fi
+}
+case "$1" in
+ bench|bench_run)
+  if [ -s coremark.json ];then cat coremark.json;else cached || echo '{"state":"pending"}';fi
+  exit 0;;
+ auto) ;;
+ *) exit 1;;
+esac
+exec 8>coremark.lock
+flock -n 8 || exit 0
+if [ -e "$cache" ];then publish "$(cached)" ;exit 0;fi
+publish '{"state":"pending"}'
+counters() {
+ awk '$1=="cpu" {print $2+$3+$4+$5+$6+$7+$8+$9,$5;exit}' /proc/stat
+}
+quiet() {
+ awk '$1+0<=0.50 && $2+0<=0.80 {ok=1} END{exit !ok}' /proc/loadavg || return 1
+ for z in 0 1;do
+  t=$(cat "/sys/class/thermal/thermal_zone$z/temp") || return 1
+  [ "$t" -ge 0 ] && [ "$t" -lt 50000 ] || return 1
+ done
+ p=/sys/bus/i2c/devices/4-005b/q10_power/port
+ [ -r "$p" ] && grep -qx busy=0 "$p" && grep -qx trial_s=0 "$p" || return 1
+}
+ready() {
+ [ "$(cat dvfs-status 2>/dev/null)" = ready ] &&
+ [ "$(cat /sys/module/q10_dvfs/parameters/ready)" = Y ] &&
+ [ "$(cat /sys/module/q10_dvfs/parameters/error)" = 0 ] &&
+ [ "$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_driver)" = q10-mcupm ]
+}
+paused() { publish '{"state":"paused"}'; exit 0; }
+sleep 180
+while ! ready;do
+ case "$(cat dvfs-status 2>/dev/null)" in waiting|starting|running) sleep 15;; *) paused;; esac
+done
+good=0
+set -- $(counters)
+while [ "$good" -lt 3 ];do
+ ready || paused
+ before=$1;idle=$2
+ sleep 15
+ set -- $(counters)
+ if [ "$#" = 2 ] && [ "$1" -gt "$before" ] && [ "$((100*($2-idle)))" -ge "$((90*($1-before)))" ] && quiet;then
+  good=$((good+1))
+ else good=0;fi
+done
+ready || paused
+# Commit a single attempt before load begins, even if reboot interrupts it.
+( set -C; printf '%s\n' '{"state":"interrupted"}' >"$cache" ) || exit 0
+sync
+publish '{"state":"running"}'
+test_seed() {
+ seed=$1
+ out=coremark-$seed.log
+ iterations=0
+ for pass in 1 2;do
+  reason=dvfs
+  ready || return 1
+  rc=0
+  timeout -k 3 120 nice -n 10 /usr/bin/coremark "$seed" "$seed" 0x66 "$iterations" 7 1 2000 >"$out" 2>&1 || rc=$?
+  case "$rc" in
+   0) ;;
+   124|137) reason=timeout;return 1;;
+   *) reason=exec;grep -q '^ERROR! Must execute for at least 10 secs' "$out" || return 1;;
+  esac
+  reason=threads
+  grep -qx 'Parallel PThreads : 4' "$out" || return 1
+  reason=crc
+  [ "$(grep -c '^\[[0-3]\]crcfinal ' "$out")" = 4 ] || return 1
+  reason=validation
+  if grep -q '^Correct operation validated' "$out" && awk '/^Total time / && $NF+0>=10 {ok=1} END{exit !ok}' "$out";then return 0;fi
+  # An automatic estimate under load can yield too short a run. Retry
+  # only this duration failure, with an adjusted per-thread count.
+  grep -q '^ERROR! Must execute for at least 10 secs' "$out" || return 1
+  reason=duration
+  iterations=$(awk '/^Iterations\/Sec / && $NF>0 {printf "%d", (15*$NF/4)+1}' "$out")
+  [ -n "$iterations" ] || return 1
+ done
+ return 1
+}
+run() {
+ test_seed 0 && test_seed 0x3415 || return 1
+ reason=dvfs
+ ready || return 1
+ reason=score
+ score=$(awk '/^CoreMark 1.0 : / && $4 ~ /^[0-9]+[.][0-9]+$/ && $4+0>0 && $NF=="4:PThreads" {print $4}' coremark-0.log)
+ [ -n "$score" ] || return 1
+ reason=storage
+ printf '{"state":"done","threads":4,"score":%s}\n' "$score" >"$cache.tmp" &&
+ mv "$cache.tmp" "$cache" && sync
+}
+if ! run;then
+ logger -t q10-bench "CoreMark failed ($reason). Retry disabled for this image."
+ printf '{"state":"failed","reason":"%s"}\n' "$reason" >"$cache.tmp" && mv "$cache.tmp" "$cache" && sync
+fi
+publish "$(cached)"

@@ -1,0 +1,37 @@
+#!/bin/sh
+set -e
+umask 077
+dir=/tmp/q10/taier
+mkdir -p "$dir"
+cd "$dir"
+fail(){ echo '{"state":"failed"}';exit 0; }
+case "$1" in
+ status)
+  if [ -f busy ];then
+   if flock -n busy true;then :
+   else echo '{"state":"running"}';exit 0;fi
+  fi
+  if [ -s result ];then cat result;else echo '{"state":"idle"}';fi;;
+ start)
+  . /usr/share/libubox/jshn.sh
+  read -r request || [ -n "$request" ] || fail
+  json_load "$request" || fail
+  json_get_var city city;json_get_var isp isp;json_get_var mode mode;json_get_var family family
+  case "$city" in 北京|天津|上海|重庆|石家庄|太原|呼和浩特|沈阳|长春|哈尔滨|南京|杭州|合肥|福州|南昌|济南|郑州|武汉|长沙|广州|南宁|海口|成都|贵阳|昆明|拉萨|西安|兰州|西宁|银川|乌鲁木齐) ;; *) fail;;esac
+  case "$isp" in 移动|联通|电信) ;; *) fail;;esac
+  case "$mode" in single|multi|both) ;; *) fail;;esac
+  case "$family" in v4) ip=--no-ipv6;;v6) ip=--ipv6-only;;both) ip=--ipv6;;*) fail;;esac
+  exec 9>busy
+  flock -n 9 || { echo '{"state":"running"}';exit 0; }
+  echo '{"state":"failed"}' >result
+  nohup setsid /usr/libexec/q10-taier worker "$city$isp" "$mode" "$ip" </dev/null >/dev/null 2>&1 &
+  echo '{"state":"running"}';;
+ worker)
+  # The worker is not exposed by rpcd. The inherited flock covers the test.
+  [ -e /proc/$$/fd/9 ] || exit 1
+  if timeout -s KILL 120 /usr/bin/taierspeedtest --json --no-image --no-upload --hide-ip --points "$2" --mode "$3" "$4" --duration 5 >raw 2>err;then
+   lua -e 'local j=require("luci.jsonc");local a=j.parse(io.read("*a"));assert(type(a)=="table" and #a>0);local out={};for i,r in ipairs(a)do local row={};for _,k in ipairs({"region","family","rtt","single_up","single_down","multi_up","multi_down"})do row[k]=tostring(r[k] or "—"):sub(1,100) end;out[i]=row end;print(j.stringify({state="done",rows=out}))' <raw >new && mv -f new result
+  fi
+  rm -f raw err new;;
+ *) fail;;
+esac

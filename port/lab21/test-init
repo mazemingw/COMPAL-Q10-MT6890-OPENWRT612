@@ -1,0 +1,251 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mount -t tmpfs tmpfs /tmp
+(
+set -ex
+mkdir -p /tmp/{q10,run,lock} /tmp/q10 /tmp/run /tmp/lock /tmp/.uci /sys/kernel/config
+mount -t configfs none /sys/kernel/config
+test -x /etc/rc.d/S99q10-services
+grep -q 'procd_set_param command /usr/sbin/q10-bench auto' /etc/init.d/q10-services
+test "$(cat /sys/devices/system/cpu/online)" = 0-3
+sh -n /usr/sbin/q10-dvfs
+grep -q '/usr/sbin/q10-dvfs auto' /etc/init.d/q10-services
+test -x /usr/sbin/q10-dvfs
+test -r /lib/modules/$(uname -r)/q10_dvfs.ko
+test -r /lib/modules/$(uname -r)/q10_rate.ko
+if insmod /lib/q10/q10_dvfs.ko ceiling=15;then exit 1;fi
+test ! -d /sys/module/q10_dvfs
+/usr/sbin/q10-dvfs status |grep waiting
+echo recovery >/tmp/q10/dvfs-status
+/usr/libexec/rpcd/q10 call cpu |grep -q recovery
+echo LAB21_DVFS_GUARD_OK
+dmesg |grep 'metadata selftest OK'
+grep -q 'lab=21 ' /proc/q10_ppe_status
+/usr/libexec/rpcd/q10 call ppe_sample >/tmp/sample19
+cat /tmp/sample19
+grep -q 'rx_tag' /tmp/sample19
+grep -q 'bridge_seen' /tmp/sample19
+/usr/libexec/rpcd/q10 call ppe_start |grep false
+echo LAB21_PPE_OK
+/usr/sbin/q10-bench auto &
+worker=$!
+/usr/sbin/q10-bench bench | grep pending
+insmod /lib/q10/mtu3.ko
+test -d /sys/module/mtu3
+rmmod mtu3
+test ! -d /sys/module/mtu3
+insmod /lib/q10/host/mtu3.ko
+insmod /lib/q10/q10_power.ko
+test -d /sys/module/q10_power
+lsusb --version | grep 019
+grep -q 'procd_set_param command /usr/sbin/q10-otg' /etc/init.d/q10-services
+sh -n /usr/sbin/q10-otg
+insmod /lib/q10/q10_rate.ko
+test -r /sys/module/q10_rate/parameters/active_khz
+test ! -e /sys/module/q10_rate/parameters/dvfsp
+test ! -e /lib/q10/q10_mcprobe.ko
+grep -q active_khz /usr/lib/q10/q10-radio.lua
+sh -n /usr/sbin/q10-role
+test "$(uci -q get q10usb.main.mode)" = auto
+grep -q 'command /usr/sbin/q10-role' /etc/init.d/q10-services
+grep -q 'admin/system/q10-ppe' /usr/share/luci/menu.d/luci-app-q10-ppe.json
+echo LAB21_MODULES_OK
+lua -e 'assert(loadfile("/usr/lib/q10/q10-call.lua"));local s=dofile("/usr/lib/q10/q10-call-state.lua").parse("", "+CLCC: 1,0,0,0,0,\"111\"\n+CLCC: 2,1,5,0,0,\"222\"");assert(s.active and s.ringing and s.incoming_number=="222" and s.number=="111")'
+sed 's|/usr/sbin/q10-cell-cli|/tmp/mockcall|g' /usr/lib/q10/q10-call-state.lua >/tmp/status.lua
+sed 's|/usr/lib/q10/q10-call-state.lua|/tmp/status.lua|g' /usr/lib/q10/q10-call.lua >/tmp/voice.lua
+sed 's|/usr/lib/q10/q10-call.lua|/tmp/voice.lua|g' /usr/libexec/rpcd/q10 >/tmp/mockrpc
+printf '%s\n' '#!/bin/sh' 'echo "+CLCC: 2,1,4,0,0,\"222\""' >/tmp/mockcall
+chmod +x /tmp/mockcall
+echo '{"mode":"quick"}' | sh /tmp/mockrpc call call_status |grep incoming_number
+echo LAB21_CALL_OK
+sh -n /usr/sbin/q10-charge
+grep -q 'command /usr/sbin/q10-charge' /etc/init.d/q10-services
+grep -q request9 /usr/sbin/q10-charge
+grep -q ibat_ua /usr/sbin/q10-charge
+lua -e 'assert(loadfile("/usr/lib/q10/q10-phone.lua"));assert(loadfile("/usr/lib/q10/q10-radio.lua"))'
+cat >/tmp/sample-power <<'END'
+vbat_uv=3960000
+vbus_uv=9050000
+ibat_ua=1100000
+ibus_ua=800000
+adc_error=0
+status=1
+bypass=0
+fast_verified=1
+battery_charging_confirmed=1
+ntc_mc=25000
+charger_junction_decic=320
+END
+sed 's|/sys/bus/i2c/devices/[*]/q10_power/telemetry|/tmp/sample-power|' /usr/lib/q10/q10-radio.lua >/tmp/radio.lua
+lua /tmp/radio.lua --power >/tmp/radiopower
+test "$(jsonfilter -i /tmp/radiopower -e '@.fastcharging')" = true
+sed -i 's/battery_charging_confirmed=1/battery_charging_confirmed=0/' /tmp/sample-power
+lua /tmp/radio.lua --power >/tmp/radiopower
+test "$(jsonfilter -i /tmp/radiopower -e '@.fastcharging')" = false
+sed -i 's/fast_verified=1/fast_verified=0/' /tmp/sample-power
+lua /tmp/radio.lua --power |grep '已测得 9 V'
+grep -q charge_trial /usr/share/rpcd/acl.d/luci-app-q10.json
+grep -q retry9 /usr/share/rpcd/acl.d/luci-app-q10.json
+mkdir -p /tmp/mock
+echo attached=2 >/tmp/mock/cc
+echo 'not attached' >/tmp/mock/state
+echo 0 >/tmp/mock/carrier
+echo fast_pending=0 >/tmp/mock/telemetry
+echo battery_charging_confirmed=1 >>/tmp/mock/telemetry
+: >/tmp/mock/trial
+sed -e 's|/sys/bus/i2c/devices/4-005b/q10_power|/tmp/mock|g' \
+ -e 's|/sys/class/net/usb0/carrier|/tmp/mock/carrier|g' \
+ -e 's|/sys/class/udc/11201000.usb/state|/tmp/mock/state|g' \
+ -e 's|/sys/bus/i2c/devices/4-0047/status|/tmp/mock/cc|g' /usr/libexec/rpcd/q10 >/tmp/mockrpc
+sh /tmp/mockrpc call retry9 |grep true
+test -s /tmp/q10/retry9
+rm /tmp/q10/retry9
+sh /tmp/mockrpc call board_trial |grep false
+echo '{"input":3000,"battery":5000}'|sh /tmp/mockrpc call charge_trial|grep true
+grep -qx '3000 5000' /tmp/mock/trial
+echo '{"input":3050,"battery":5000}'|sh /tmp/mockrpc call charge_trial|grep false
+echo '{"input":2750,"battery":5050}'|sh /tmp/mockrpc call charge_trial|grep false
+echo 1 >/tmp/mock/carrier
+echo '{"input":1500,"battery":2000}'|sh /tmp/mockrpc call charge_trial|grep false
+grep -qx '3000 5000' /tmp/mock/trial
+echo '{"input":0,"battery":0}'|sh /tmp/mockrpc call charge_trial|grep true
+grep -qx stop /tmp/mock/trial
+echo LAB21_CHARGE_RPC_OK
+echo LAB21_REFERENCE_OK
+echo "skip attached=2 carrier=1 state=configured" >/tmp/q10/charge-state
+/usr/libexec/rpcd/q10 call power | grep fastcharge_note
+sed 's|/sys/bus/i2c/devices/4-005b/q10_power/otg|/tmp/fake-otg|g' /usr/sbin/q10-ports >/tmp/ports-export
+cat >/tmp/fake-otg <<'EOF'
+state=on
+control=opa_mode
+ctrl=17
+limit=90
+cv=103
+lbp_mv=2800
+olp_ma=1100
+target_uv=5050000
+EOF
+sh /tmp/ports-export >/tmp/otg-report
+cat /tmp/otg-report
+test "$(jsonfilter -i /tmp/otg-report -e '@.otg_diag.control')" = opa_mode
+test "$(jsonfilter -i /tmp/otg-report -e '@.otg_diag.olp_ma')" = 1100
+test "$(jsonfilter -i /tmp/otg-report -e '@.otg_state')" = on
+test "$(jsonfilter -i /tmp/otg-report -e '@.otg_diag.limit')" = 90
+test "$(jsonfilter -i /tmp/otg-report -e '@.otg_diag.lbp_mv')" = 2800
+if grep -Eq 'otg_uv|gpio41|otg_latched' /tmp/otg-report;then exit 1;fi
+cat >/tmp/mdlog <<'MD'
+[   98.299406] [ccci1/fsm]filename = dsp3/coresonic/msonic/modem/slm/nr/nr_post_proc/src/nr_slm_rpt_hndlr.c
+[   98.301264] [ccci1/fsm]line = 8013
+[  159.178353] [ccci1/fsm]filename = mcu/driver/ccismcore/src/ccismcore_ccci.c
+[  159.180080] [ccci1/fsm]line = 2031
+MD
+sed -n '/^    sig=$(dmesg /,/^    case .*md_ccci_assert/p' /usr/libexec/rpcd/q10 |sed 's|dmesg |cat /tmp/mdlog |' >/tmp/match-md
+( . /usr/share/libubox/jshn.sh; json_init; . /tmp/match-md; json_dump ) >/tmp/md-report
+cat /tmp/md-report
+grep -q md_nr_assert /tmp/md-report
+grep -q md_ccci_assert /tmp/md-report
+echo LAB21_MODEM_OK
+echo LAB21_DIAG_EXPORT_OK
+echo LAB21_RPC_OK
+insmod /lib/q10/xhci-mtk-hcd.ko
+insmod /lib/q10/dummy_hcd.ko
+touch /tmp/q10/host-boot
+uci set q10usb.main.mode=host
+uci commit q10usb
+ip link add br-lan type bridge
+ip link set br-lan up
+ip addr add 192.168.77.1/24 dev br-lan
+ip netns add peer
+cd /sys/kernel/config/usb_gadget
+mkdir g
+cd g
+echo 0x1d6b >idVendor
+echo 0x0104 >idProduct
+mkdir functions/ecm.usb0 configs/c.1
+ln -s functions/ecm.usb0 configs/c.1
+udc=$(ls /sys/class/udc|head -1)
+for pass in 1 2;do
+ echo "$udc" >UDC
+ sleep 2
+ip link set usb0 netns peer
+ip -n peer addr add 192.168.77.2/24 dev usb0
+ip -n peer link set usb0 up
+ lsusb |grep '1d6b:0104'
+ lsusb -t |grep cdc_ether
+ q10-host-lan
+ q10-ports >/tmp/report
+ cat /tmp/report
+ grep -q 'br-lan' /tmp/report
+ grep -q 'cdc_ether' /tmp/report
+ sleep 1
+ ping -I br-lan -c 3 -W 2 192.168.77.2
+ echo USB_PING_OK
+ ip -n peer link set usb0 netns 1
+ echo '' >UDC
+ sleep 1
+done
+echo USB_HOTPLUG_OK
+cd /
+mkdir -p /tmp/mock
+echo '#!/bin/sh' >/tmp/mock/ubus
+echo 'echo "$*" >>/tmp/net' >>/tmp/mock/ubus
+chmod +x /tmp/mock/ubus
+export PATH=/tmp/mock:$PATH
+rpc=/usr/libexec/rpcd/q10
+$rpc call data_off |grep true
+if q10-data enabled;then exit 1;fi
+test "$(uci get network.cellular.auto)" = 0
+test "$(uci get network.cellular6.auto)" = 0
+$rpc call redial|grep error
+$rpc call data_on|grep true
+q10-data enabled
+cat /tmp/net
+grep -q 'cellular6 down' /tmp/net
+grep -q 'cellular up' /tmp/net
+echo DATA_OK
+uname -a
+$rpc call build |grep Lab21
+uci set wireless.radio0.txpower=12
+uci commit wireless
+cat >/tmp/mock/iw <<'EOF'
+#!/bin/sh
+case "$*" in
+ "reg get") echo "country CN: DFS-FCC";;
+ "phy mwiphy0 info") echo "* 5745 MHz [149] (20.0 dBm)";;
+ "dev uap0 info") printf "channel 149 (5745 MHz)\ntxpower 8.00 dBm\n";;
+ *) echo "$*" >>/tmp/iwcmd;;
+esac
+EOF
+chmod +x /tmp/mock/iw
+q10-txpower uap0 status |grep 20
+q10-txpower uap0 mwiphy0 12
+grep -q "limit 1200" /tmp/iwcmd
+if q10-txpower uap0 mwiphy0 21;then exit 1;fi
+grep -q "txpower auto" /tmp/iwcmd
+echo WIFI_GUARD_OK
+n=0
+started=0
+while :;do
+ status=$($rpc call bench)
+ case "$status" in
+  *pending*) ;;
+  *running*) started=1; $rpc call bench_run |grep running;;
+  *done*) break;;
+  *) exit 1;;
+ esac
+ n=$((n+1));test "$n" -le 95;sleep 2
+done
+wait "$worker"
+test "$started" = 1
+echo "$status" |grep '"threads":4'|grep -q '"score"'
+for f in /tmp/q10/coremark-*.log;do
+ grep -q 'Parallel PThreads : 4' "$f"
+ grep -q 'Correct operation validated' "$f"
+done
+echo LAB21_OK
+)
+cat /tmp/q10/coremark-*.log 2>/dev/null|grep -E 'ERROR|validated|Total time|Parallel|crcfinal|Compiler flags'
+poweroff -f

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")/../.."
+python3 ci/lab25/test-xmit.py
 bash port/lab25/test.sh
 tmp=$(mktemp -d)
 trap 'rm -rf -- "$tmp"' EXIT

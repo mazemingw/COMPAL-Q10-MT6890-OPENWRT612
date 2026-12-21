@@ -1,0 +1,63 @@
+"""Compile the actual reservation/expiry code. Exercise flow counts and handoff."""
+import subprocess,tempfile
+from pathlib import Path
+src=Path('port/lab29/ppe')
+code=(src/'arbitrate.inc').read_text().split('bool q10_ppe_defer(')[0]
+ed=(src/'q10-edma.inc').read_text()
+assert 'q19_window' not in ed and 'qdeadline' not in ed
+pause=ed[ed.index('static bool qpaused('):ed.index('#include "arbitrate.inc"')]
+tests=r'''
+#include <stdbool.h>
+#include <stddef.h>
+#include <assert.h>
+typedef unsigned int u32;
+typedef unsigned short u16;
+typedef unsigned char u8;
+typedef long atomic64_t;
+#define HZ 1000
+#define FOE_4TB_SIZ 32768
+#define time_before(a,b) ((long)((a)-(b))<0)
+#define time_after_eq(a,b) (!time_before(a,b))
+#define READ_ONCE(x) (x)
+#define atomic64_inc(p) (++*(p))
+#define atomic64_read(p) (*(p))
+static unsigned long jiffies, q29_heartbeat;
+static bool qactive=true, qpause=false;
+static int q28_hard,qbad,qbid,qnonhost;
+#define q28_pending(t) (false)
+''' + pause+code + r'''
+int main(void){
+ for (u32 id=1;id<=130;id++){
+  jiffies=id*HZ;
+  if(id%3==0) q29_heartbeat=jiffies;
+  assert(!qpaused());
+  struct q29_slot *s=&q29_slots[id];
+  assert(q29_reserve(s,id,jiffies,true,false));
+  assert(q29_pending(id)==s);
+  s->stage=Q29_BOUND;
+  assert(q29_reserve(s,id,jiffies+1000,false,true));
+  assert(!q29_reserve(s,id+FOE_4TB_SIZ,jiffies,true,true));
+ }
+ assert(q29_wait==130);
+ jiffies+=21000;assert(qpaused());
+ q29_heartbeat=jiffies;assert(!qpaused());
+ qpause=true;assert(qpaused());qpause=false;
+ q28_hard=1;assert(qpaused());
+ struct q29_slot *s=&q29_slots[222];
+ assert(!q29_reserve(s,222,jiffies,false,false));
+ assert(q29_reserve(s,222,jiffies,true,false));
+ assert(q29_reserve(s,222,jiffies+2999,true,false));
+ jiffies+=3000;
+ assert(!q29_pending(222));
+ assert(!q29_reserve(s,222,jiffies,true,false));
+ assert(q29_return==1);
+ assert(!q29_reserve(&q29_slots[2],2,jiffies,false,false));
+ assert(q29_return==2);
+ assert(!q29_keys[0] && !q29_conflict);
+}
+'''
+with tempfile.TemporaryDirectory() as d:
+ exe=str(Path(d)/'test-flow')
+ subprocess.run(['gcc','-O2','-Wall','-Werror','-x','c','-','-o',exe],input=tests,text=True,check=True)
+ subprocess.run([exe],check=True)
+print('PPE continuous operation over 130s, 130 flows, drain, timeout and watchdog OK')

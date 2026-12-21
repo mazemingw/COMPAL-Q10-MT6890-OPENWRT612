@@ -1,0 +1,133 @@
+#!/bin/sh
+# Retain the normal RT9467 current/temperature limits. Never force a port type.
+set -u
+set -- /sys/bus/i2c/devices/*/q10_power
+p=$1
+[ -w "$p/negotiate" ] || exit 0
+[ "$(uci -q get q10usb.main.mode)" != host ] || exit 0
+[ "$(uci -q get q10usb.main.fastcharge)" != 0 ] || exit 0
+u=/sys/class/udc/11201000.usb
+cc=/sys/bus/i2c/devices/4-0047/status
+paused=0
+attempts=0
+rechecked=0
+negotiated=0
+# MTU3 retains "configured" after a physical unplug. Only trust our
+# own disconnect after confirmed power loss, never carrier=0 alone.
+idle(){
+ [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" != 1 ] || return 1
+ [ "$paused" = 1 ] || [ "$(cat "$u/state" 2>/dev/null)" = 'not attached' ]
+}
+resume(){
+ if [ "$paused" = 1 ];then
+  echo connect > "$u/soft_connect" && paused=0
+ fi
+}
+release(){
+ echo release > "$p/negotiate" || :
+ negotiated=0
+}
+trap 'release;resume' EXIT
+trap 'exit 0' TERM INT
+release
+while sleep 1;do
+ attached=$(sed -n 's/^attached=//p' "$cc" 2>/dev/null)
+ src=$(cat "$p/source" 2>/dev/null)
+ if [ "$src" = 0 ] && [ "$attached" = 0 ] &&
+    [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" != 1 ] &&
+    awk -F= '/^vbus_uv=/{v=($2+0<4000000)}END{exit !v}' "$p/telemetry";then
+  if [ "$attempts" != 0 ] || [ "$negotiated" != 0 ] || [ "$paused" = 0 ];then release;fi
+  attempts=0;rechecked=0
+  # Only arm D+ quiet time while physically disconnected. On insertion
+  # leave BC1.2 alone until the chip classifies the new power source.
+  if [ "$paused" = 0 ] && [ -w "$u/soft_connect" ];then
+   echo disconnect >"$u/soft_connect" && { paused=1;logger -t q10-charge "VBUS detached, USB pull-up paused"; }
+  fi
+  continue
+ fi
+ if ! idle;then
+  if [ "$negotiated" = 1 ];then release;fi
+  resume
+  attempts=0;continue
+ fi
+ if [ "$paused" = 1 ] && [ "$src" != 4 ];then
+  sleep 2;src=$(cat "$p/source")
+  attached=$(sed -n 's/^attached=//p' "$cc" 2>/dev/null)
+  # A fresh plug may still show cached battery-only status for 5s.
+  if [ "$src" = 3 ] && [ "$attached" = 2 ] && ! grep -q '^status=1$' "$p/telemetry";then
+   sleep 3
+   src=$(cat "$p/source")
+   attached=$(sed -n 's/^attached=//p' "$cc" 2>/dev/null)
+  fi
+ fi
+ # A cold boot with a wall adapter already attached may have missed
+ # the quiet period. Retry DCD once, only on an unenumerated NSTD port.
+ if [ "$attached" = 2 ] && [ "$src" = 3 ] && [ "$rechecked" = 0 ] &&
+    [ "$(cat /sys/class/net/usb0/carrier 2>/dev/null)" = 0 ] &&
+    grep -q '^status=1$' "$p/telemetry" && [ -w "$u/soft_connect" ];then
+  rechecked=1
+  sleep 2
+  idle && [ "$(cat "$p/source")" = 3 ] || continue
+  if [ "$paused" = 1 ] || echo disconnect > "$u/soft_connect";then
+   paused=1
+   sleep 1
+   if idle && [ "$(cat "$p/source")" = 3 ] && echo detect > "$p/negotiate";then
+    sleep 2
+    src=$(cat "$p/source")
+    if [ "$src" = 4 ];then
+     attempts=1
+     if idle && echo request9 > "$p/negotiate";then
+      negotiated=1
+      for tick in 1 2 3 4 5 6; do
+       sleep 1
+       if ! idle || [ "$(cat "$p/source")" != 4 ];then release;resume;break;fi
+      done
+      if [ "$negotiated" = 1 ];then
+       v=$(sed -n 's/^vbus_uv=//p' "$p/telemetry")
+       logger -t q10-charge "DCP recheck VBUS $v uV"
+       if [ -z "$v" ] || [ "$v" -lt 8100000 ] || [ "$v" -gt 9900000 ];then release;resume;fi
+      fi
+      continue
+     fi
+    fi
+    logger -t q10-charge "DCP not confirmed, source=$src; retaining safe input limits"
+    release
+   fi
+  fi
+  resume
+  continue
+ fi
+ if [ "$attached" != 2 ] || [ "$src" != 4 ];then
+  if [ "$negotiated" = 1 ];then release;fi
+  resume
+  [ "$src" != 0 ] || attempts=0
+  continue
+ fi
+ # The charger itself reported a dedicated charging port. Do not enable
+ # the data pull-up during negotiation. Reconnect on detach/type change.
+ if [ "$negotiated" = 1 ];then
+  if ! awk -F= '/^ntc_mc=/{t=($2>=10000&&$2<=40000)}/^charger_junction_decic=/{j=($2>=0&&$2<=700)}/^bypass=/{b=($2==1)}/^status=/{c=($2==1)}/^vbus_uv=/{v=$2>=8100000&&$2<=9900000}END{exit !(t&&j&&v&&(c||b))}' "$p/telemetry";then release;resume;fi
+  continue
+ fi
+ [ "$attempts" -lt 2 ] || continue
+ grep -q '^status=1$' "$p/telemetry" || continue
+ idle && [ "$(cat "$p/source")" = 4 ] || continue
+ echo detect > "$p/negotiate" 2>/dev/null || continue
+ attempts=$((attempts+1))
+ sleep 2
+ if ! idle || [ "$(cat "$p/source")" != 4 ] || ! echo request9 >"$p/negotiate";then release;resume;continue;fi
+ negotiated=1
+ logger -t q10-charge 'DCP confirmed, requested 9 V'
+ for i in 1 2 3 4 5 6;do
+  sleep 1
+  if [ "$(cat "$p/source")" != 4 ] || ! idle;then release;resume;break;fi
+ done
+ [ "$negotiated" = 1 ] || continue
+ v=$(sed -n 's/^vbus_uv=//p' "$p/telemetry")
+ if ! idle || [ -z "$v" ] || [ "$v" -lt 8100000 ] || [ "$v" -gt 9900000 ];then
+  release;resume
+  logger -t q10-charge "9 V unconfirmed ($v uV), released negotiation"
+ else
+  logger -t q10-charge "VBUS measured $v uV"
+ fi
+done

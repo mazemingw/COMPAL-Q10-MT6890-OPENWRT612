@@ -13,7 +13,8 @@
           "phone",
           "sms_inbox",
           "call_status",
-          "ports"
+          "ports",
+          "imei_status"
         ]
       }
     },
@@ -34,7 +35,10 @@
           "usb_mode",
           "records",
           "sms_delete",
-          "dtmf"
+          "dtmf",
+          "imei_write",
+          "imei_apply",
+          "imei_rollback"
         ]
       }
     }

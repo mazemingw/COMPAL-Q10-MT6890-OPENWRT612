@@ -1,0 +1,7 @@
+#!/bin/sh
+iface=$(ifstatus cellular 2>/dev/null | jsonfilter -e '@.l3_device')
+case "$iface" in ccmni[0-9]|ccmni1[0-9]|ccmni20) ;; *) echo '{}';exit 0;;esac
+p=/sys/class/net/$iface/statistics
+read -r first rest </proc/uptime
+read -r rx < "$p/rx_bytes" && read -r tx < "$p/tx_bytes" || { echo '{}';exit 0; }
+printf '{"dev":"%s","t":%s,"rx":%s,"tx":%s}\n' "$iface" "$first" "$rx" "$tx"

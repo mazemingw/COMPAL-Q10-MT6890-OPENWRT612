@@ -1,0 +1,26 @@
+#!/bin/sh
+# Read-only mirror. All control and deadlines belong to q10_power.
+mkdir -p /tmp/q10
+p=/sys/bus/i2c/devices/4-005b/q10_power
+prev=
+while :;do
+ s=$(cat "$p/port" 2>/dev/null) || { sleep 2; continue; }
+ echo "$s" | grep -qx phase=busy && { sleep 1;continue; }
+ role=$(echo "$s" | sed -n 's/^role=//p')
+ phase=$(echo "$s" | sed -n 's/^phase=//p')
+ if [ "$role" != "$prev" ];then
+  if [ "$role" = host ];then touch /tmp/q10/host-boot
+  else
+   rm -f /tmp/q10/host-boot
+   if [ "$role" = device ] && [ -d /sys/class/net/usb0 ];then
+    ip link set dev usb0 up || :
+    ubus -t 2 call network.interface.lan add_device '{"name":"usb0"}' >/dev/null 2>&1 || :
+   fi
+  fi
+  echo "$role" >/tmp/q10/role-state
+  prev=$role
+ fi
+ [ "$role" != host ] || /usr/sbin/q10-host-lan
+ echo "$phase" >/tmp/q10/charge-state
+ sleep 2
+done

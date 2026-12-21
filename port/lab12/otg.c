@@ -1,0 +1,234 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/* RT9467 DS-02 sections 0x01, 05, 0a, 0d, 50, 51, 55.
+ * Only the host service renews the lease. All charger I/O uses q->lock.
+ * Never assume PWR_RDY=0 means the connector is at vSafe0V. */
+static int cc_source(struct q10_power *q)
+{
+ struct device *dev = bus_find_device_by_name(&i2c_bus_type, NULL, "4-0047");
+ struct i2c_client *cc;
+ int s = -ENODEV;
+ if (!dev)
+  return s;
+ cc = i2c_verify_client(dev);
+ if (cc && cc->adapter == q->client->adapter &&
+     !strcmp(cc->name, "q10-sgm7220") && device_is_bound(dev))
+  s = i2c_smbus_read_byte_data(cc, 9);
+ put_device(dev);
+ return s < 0 ? s : s >> 6;
+}
+
+static bool leased(struct q10_power *q)
+{
+ return q->armed && time_before(jiffies, q->until) && !q->stopping;
+}
+
+static int checked(struct q10_power *q, u8 reg, u8 mask, u8 val)
+{
+ int v;
+ if (update(q,reg,mask,val) < 0)
+  return -EIO;
+ v=rd(q,reg);
+ return v<0 || (v&mask)!=(val&mask) ? -EIO : 0;
+}
+
+static void note_otg(struct q10_power *q, const char *reason)
+{
+ if (q->reason && !strcmp(q->reason,reason)) return;
+ q->reason=reason;
+ dev_info_ratelimited(&q->client->dev,"Lab12 OTG %s, output_after_action_uv=%d\n",reason,q->out_uv);
+}
+
+/* Mark ownership before the first write: an I2C NACK can be ambiguous. */
+static void stop_otg(struct q10_power *q, const char *reason)
+{
+ int i;
+ if (q->owned) {
+  for (i=0;i<3;i++) {
+   if (!checked(q,1,1,0)) break;
+   msleep(5);
+  }
+  if (i==3 || checked(q,5,0xfc,q->old_cv) ||
+      checked(q,10,0xff,q->old_limit)) {
+   q->latched=true;
+   note_otg(q,"shutdown-error");
+   return; /* keep retrying; never restart on this attachment */
+  }
+  q->owned=false;
+  q->sampled=0;
+ }
+ q->out_uv=0;
+ note_otg(q,reason);
+}
+
+static bool good_battery(struct q10_power *q, bool running)
+{
+ return !q->error && !q->adc_error &&
+        q->vbat >= (running ? 3500000 : 3700000) && q->vbat<=4350000 &&
+        q->ntc_mc>=10000 && q->ntc_mc<=40000 &&
+        q->junction>=0 && q->junction<=700;
+}
+
+static bool ok_input(struct q10_power *q)
+{
+ int m=rd(q,1), p=rd(q,0x50), fault=rd(q,0x51), gate=rd(q,0x0d);
+ return m>=0 && !(m&7) && p>=0 && !(p&0x90) &&
+        fault>=0 && !(fault&0xf0) && gate>=0 && (gate&2);
+}
+
+static const char *start_otg(struct q10_power *q)
+{
+ int v,lim,raw;
+ if (q->detecting || q->requested || q->held || !ok_input(q))
+  return "input-or-busy";
+ q->sampled=0;
+ if (refresh(q)<0) return "telemetry-error";
+ if (!good_battery(q,false))
+  return "battery-or-temp";
+ v=rd(q,5); lim=rd(q,10);
+ if (v<0 || lim<0 || rd(q,0x55)<0)
+  return "i2c-error";
+ raw=adc(q,1);
+ if (raw<0) { q->fault_adc=raw; return "adc-error"; }
+ if (raw>=32 || !ok_input(q))
+  return "vbus-present";
+ if (cc_source(q)!=1 || !leased(q))
+  return "role-changed";
+ q->old_cv=v;
+ q->old_limit=lim;
+ q->owned=true;
+ /* 5.20 V, 1.1 A overload threshold. Keep stricter existing LBP. */
+ lim=max(11,lim>>4)<<4 | 0x0a;
+ if (checked(q,5,0xfc,31<<2) || checked(q,10,0xff,lim))
+  return "config-error";
+ raw=adc(q,1);
+ if (raw<0) { q->fault_adc=raw; return "adc-error"; }
+ if (raw>=32 || !ok_input(q) || !leased(q) || cc_source(q)!=1)
+  return "role-changed";
+ if (checked(q,1,1,1))
+  return "enable-error";
+ q->sampled=0;
+ msleep(20);
+ return NULL;
+}
+
+static const char *check_otg(struct q10_power *q)
+{
+ int m,p,f,e,raw;
+ if (cc_source(q)!=1 || !leased(q)) return "role-changed";
+ m=rd(q,1);p=rd(q,0x50);f=rd(q,0x51);e=rd(q,0x55);
+ q->fault_ctl=m;q->fault_stat=p;q->fault_reg=f;q->fault_irq=e;
+ if (m<0 || p<0 || f<0 || e<0) return "i2c-error";
+ if ((m&7)!=1 || (p&0x10) || (f&0xf0) || (e&0xe0)) {
+  dev_warn(&q->client->dev,"OTG fault ctrl=%02x stat=%02x fault=%02x irq=%02x\n",m,p,f,e);
+  if (e&0x80) return "boost-overload";
+  if (e&0x40) return "boost-mid-ov";
+  if (e&0x20) return "boost-bat-uv";
+  if (f&0xf0) return "charger-fault";
+  if (p&0x10) return "thermal-regulation";
+  if (!(m&1)) return "boost-off";
+  return "boost-fault";
+ }
+ if (!q->out_uv || time_after_eq(jiffies,q->recheck)) {
+  raw=adc(q,1);
+  q->fault_adc=raw;
+  if (raw<0) return "adc-error";
+  if (raw<190) return "vbus-low";
+  if (raw>=210) return "vbus-high";
+  q->out_uv=raw*25000;
+  if (refresh(q)<0) return "telemetry-error";
+  if (!good_battery(q,true)) return "battery-or-temp";
+  q->recheck=jiffies+HZ;
+ }
+ if (cc_source(q)!=1 || !leased(q)) return "role-changed";
+ return NULL;
+}
+
+static void otg_work(struct work_struct *work)
+{
+ struct q10_power *q=container_of(to_delayed_work(work),struct q10_power,otg);
+ const char *err=NULL;
+ int role;
+ mutex_lock(&q->lock);
+ if (!leased(q)) {
+  q->armed=false;
+  stop_otg(q,"disabled");
+  goto out;
+ }
+ role=cc_source(q);
+ if (role!=1) {
+  if (role==0 || role==2) q->latched=false;
+  else if (q->owned) q->latched=true;
+  stop_otg(q,role<0?"cc-error":role==2?"sink":role?"accessory":"waiting");
+  goto out;
+ }
+ if (q->latched) {
+  if (q->owned) stop_otg(q,"replug");
+  goto out;
+ }
+ q->fault_adc=q->fault_ctl=q->fault_stat=q->fault_reg=q->fault_irq=-9999;
+ if (!q->owned) {
+  msleep(40);
+  if (cc_source(q)!=1) goto out;
+  err=start_otg(q);
+ }
+ if (!err) err=check_otg(q);
+ if (err) {
+  int last=q->out_uv;
+  q->latched=true;
+  stop_otg(q,err);
+  /* Only report readings already acquired. Never delay shutdown for diagnostics.
+   * -9999 means the corresponding sample wasn't taken on the faulting pass. */
+  q->trip_count++;
+  scnprintf(q->trip,sizeof(q->trip),
+    "trip_count=%u\ntrip_uptime_s=%llu\ntrip_reason=%s\ntrip_prev_uv=%d\ntrip_adc_raw=%d\ntrip_sample_uv=%d\n"
+    "trip_ctrl=%d\ntrip_stat=%d\ntrip_fault=%d\ntrip_irq=%d\ntrip_vbat_uv=%d\ntrip_ntc_mc=%d\ntrip_tj_decic=%d\ntrip_refresh_err=%d\n",
+    q->trip_count,(unsigned long long)ktime_get_boottime_seconds(),err,last,q->fault_adc,
+    q->fault_adc>=0?q->fault_adc*25000:-1,q->fault_ctl,q->fault_stat,q->fault_reg,q->fault_irq,
+    q->vbat,q->ntc_mc,q->junction,q->error);
+  dev_warn(&q->client->dev,"Lab12 stop=%s prev_output_uv=%d adc_raw=%d sample_uv=%d ctrl=%d stat=%d fault=%d irq=%d cached_vbat_uv=%d ntc_mc=%d tj_decic=%d refresh_err=%d\n",
+   err,last,q->fault_adc,q->fault_adc>=0?q->fault_adc*25000:-1,q->fault_ctl,
+   q->fault_stat,q->fault_reg,q->fault_irq,q->vbat,q->ntc_mc,q->junction,q->error);
+ } else note_otg(q,"on");
+out:
+ if (!q->stopping && (q->armed || q->owned))
+  schedule_delayed_work(&q->otg,msecs_to_jiffies(q->owned?40:120));
+ mutex_unlock(&q->lock);
+}
+
+static ssize_t otg_show(struct device *dev,struct device_attribute *a,char *buf)
+{
+ struct q10_power *q=dev_get_drvdata(dev);
+ ssize_t n;
+ mutex_lock(&q->lock);
+ n=sysfs_emit(buf,"state=%s\noutput_uv=%d\nlatched=%d\n",
+    q->reason?q->reason:"disabled",q->out_uv,q->latched);
+ n+=sysfs_emit_at(buf,n,"target_uv=5200000\nolp_ma=1100\ncutoff_uv=5250000\n%s",q->trip);
+ mutex_unlock(&q->lock);
+ return n;
+}
+
+static ssize_t otg_store(struct device *dev,struct device_attribute *a,const char *buf,size_t len)
+{
+ struct q10_power *q=dev_get_drvdata(dev);
+ bool arm=sysfs_streq(buf,"host");
+ if (!arm && !sysfs_streq(buf,"off")) return -EINVAL;
+ mutex_lock(&q->lock);
+ if (q->stopping) { mutex_unlock(&q->lock); return -ESHUTDOWN; }
+ q->armed=arm;
+ q->until=jiffies+8*HZ;
+ if (!arm) stop_otg(q,"disabled");
+ mod_delayed_work(system_wq,&q->otg,0);
+ mutex_unlock(&q->lock);
+ return len;
+}
+static DEVICE_ATTR_RW(otg);
+
+static void end_otg(struct q10_power *q)
+{
+ mutex_lock(&q->lock);
+ q->stopping=true;
+ q->armed=false;
+ stop_otg(q,"disabled");
+ mutex_unlock(&q->lock);
+ cancel_delayed_work_sync(&q->otg);
+}

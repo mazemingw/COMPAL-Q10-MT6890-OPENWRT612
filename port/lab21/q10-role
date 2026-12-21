@@ -1,0 +1,106 @@
+#!/bin/sh
+# A single owner swaps the two MTU3 variants only in automatic mode.
+# Preserve configfs, the selected gadget, its MAC and the LAN configuration.
+set -u
+dir=/tmp/q10
+p=/sys/bus/i2c/devices/4-005b/q10_power
+cc=/sys/bus/i2c/devices/4-0047/status
+g=/sys/kernel/config/usb_gadget/q10/UDC
+u=/sys/class/udc/11201000.usb
+host=$dir/host-boot
+busy=$dir/role-changing
+mkdir -p "$dir"
+exec 8>"$dir/role.lock"
+flock -n 8 || exit 1
+report(){
+ printf '%s\n' "$1" >"$dir/role-state"
+ logger -t q10-role "$1"
+}
+read_cc(){ sed -n 's/^attached=//p' "$cc" 2>/dev/null; }
+safe_off(){
+ echo off >"$p/otg" || return 1
+ grep -qx state=disabled "$p/otg" && grep -qx fast_pending=0 "$p/telemetry"
+}
+host_ready(){
+ [ -L /sys/bus/platform/devices/11201000.usb/driver ] &&
+ [ -d /sys/module/mtu3 ] && [ -d /sys/module/xhci_mtk_hcd ] || return 1
+ for b in /sys/bus/usb/devices/usb*;do
+  [ -r "$b/idVendor" ] || continue
+  case "$(readlink -f "$b")" in */11201000.usb/*/usb[0-9]*|*/11200000.xhci*/usb*) return 0;; esac
+ done
+ return 1
+}
+remove_host(){
+ if [ -d /sys/module/xhci_mtk_hcd ];then rmmod xhci_mtk_hcd || return 1;fi
+ if [ -d /sys/module/mtu3 ] && [ ! -d "$u" ];then rmmod mtu3 || return 1;fi
+}
+peripheral(){
+ safe_off || return 1
+ remove_host || return 1
+ if [ ! -d /sys/module/mtu3 ];then
+  if [ -e "$dir/role-usb2" ];then insmod /lib/q10/mtu3.ko q10_usb2=1 || return 1
+  else insmod /lib/q10/mtu3.ko || return 1;fi
+ fi
+ n=0
+ while [ ! -d "$u" ] && [ "$n" -lt 5 ];do sleep 1;n=$((n+1));done
+ [ -d "$u" ] && [ -e "$g" ] || return 1
+ if [ -z "$(cat "$g")" ];then echo 11201000.usb >"$g" || return 1;fi
+ [ "$(cat "$g")" = 11201000.usb ] || return 1
+ rm -f "$host"
+ if [ -d /sys/class/net/usb0 ];then
+  ip link set dev usb0 up || :
+  ubus -t 2 call network.interface.lan add_device '{"name":"usb0"}' >/dev/null 2>&1 || :
+ fi
+ report device
+}
+to_host(){
+ safe_off && [ "$(read_cc)" = 1 ] && [ "$(cat "$g")" = 11201000.usb ] &&
+ [ "$(cat "$u/state")" = 'not attached' ] && [ "$(cat /sys/class/net/usb0/carrier)" = 0 ] || return 1
+ if grep -qx Y /sys/module/mtu3/parameters/q10_usb2;then touch "$dir/role-usb2" || return 1;fi
+ echo '' >"$g" || return 1
+ rmmod mtu3 || return 1
+ [ "$(read_cc)" = 1 ] || return 1
+ insmod /lib/q10/host/mtu3.ko || return 1
+ insmod /lib/q10/xhci-mtk-hcd.ko || return 1
+ n=0
+ while ! host_ready && [ "$n" -lt 5 ];do sleep 1;n=$((n+1));done
+ host_ready && [ "$(read_cc)" = 1 ] || return 1
+ touch "$host" || return 1
+ echo host >"$p/otg" || return 1
+ report host
+}
+stop_role(){
+ if [ -e "$host" ];then echo off >"$p/otg" || :;fi
+ exit 0
+}
+trap stop_role TERM INT HUP
+prev=
+blocked=0
+while sleep 1;do
+ [ "$(cat "$dir/usb-boot" 2>/dev/null)" = auto ] || exit 0
+ [ -r "$cc" ] && [ -w "$p/otg" ] && [ -f "$g" ] || continue
+ a=$(read_cc)
+ case "$a" in 0|1|2|3) ;; *) prev=;continue;; esac
+ if [ "$prev" != "$a" ];then prev=$a;continue;fi
+ if [ "$a" != 1 ];then blocked=0;fi
+ if [ -e "$busy" ];then
+  if peripheral;then rm -f "$busy";else report restore-failed;sleep 8;fi
+  continue
+ fi
+ if [ -e "$host" ];then
+  if [ "$a" = 1 ];then
+   if host_ready;then echo host >"$p/otg" || :; /usr/sbin/q10-host-lan; continue;fi
+   blocked=1
+  fi
+  touch "$busy" || continue
+  if peripheral;then rm -f "$busy";else report restore-failed;sleep 8;fi
+ elif [ "$a" = 1 ] && [ "$blocked" = 0 ];then
+  grep -qx fast_pending=0 "$p/telemetry" || continue
+  touch "$busy" || continue
+  if to_host;then rm -f "$busy"
+  else
+   blocked=1
+   if peripheral;then rm -f "$busy";report host-failed;else report restore-failed;fi
+  fi
+ fi
+done

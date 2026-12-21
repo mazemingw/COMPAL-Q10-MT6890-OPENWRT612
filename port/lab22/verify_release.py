@@ -1,0 +1,52 @@
+"""Read-only post-build checks for both actual outputs of Q10Pack."""
+from pathlib import Path
+import hashlib,sys,xml.etree.ElementTree as et,json
+s=Path(__file__).resolve().parent
+root=s.parents[1]
+o=root/'out/lab22'
+def sha(f):
+ h=hashlib.sha256()
+ with f.open('rb') as stream:
+  while (b:=stream.read(2**20)):h.update(b)
+ return h.hexdigest()
+def read(p):return p.read_text(encoding='utf-8-sig').strip()
+assert __debug__
+layout=json.loads((root/'layouts/compal-cat-q10-nand-v1.json').read_bytes())['partitions']
+assert len(layout)==44
+for v in ['update','full']:
+ d=Path(read(o/('test-'+v+'.txt')))
+ assert d.parent.samefile(Path.home()/'Downloads') and d.name.startswith('Q10_P20_Lab22_'+v.capitalize()+'_')
+ entry=et.parse(d/('flash-'+v+'.xml'))
+ assert Path(entry.findtext('dagent')).samefile(d/'DA_Q10_FULL_RECOVERY.bin')
+ scatter=d/('scatter-'+v+'.xml')
+ assert Path(entry.findtext('scatter')).samefile(scatter)
+ parts=et.parse(scatter).findall('.//partition_index')
+ assert len(parts)==45 and parts[-1].findtext('is_download')=='false'
+ count=0
+ for part,ref in zip(parts,layout):
+  name=part.findtext('partition_name')
+  assert name==ref['name']
+  assert ref['offset']==int(part.findtext('linear_start_addr'),0)==int(part.findtext('physical_start_addr'),0)
+  assert ref['bytes']==int(part.findtext('partition_size'),0)
+  enabled=part.findtext('is_download')=='true'
+  assert enabled==(v=='full' or name in ['boot_a','boot_b','rootfs_a'])
+  if not enabled:continue
+  count+=1
+  img=d/part.findtext('file_name')
+  assert img.is_file() and 0<img.stat().st_size<=ref['bytes']
+  if name in ['boot_a','boot_b','rootfs_a']:
+   assert sha(img)==read(s/('boot.sha256' if name.startswith('boot') else 'rootfs.sha256'))
+ sums=read(d/'SHA256SUMS').splitlines()
+ for line in sums:
+  digest,name=line.split('  ',1)
+  assert sha(d/name)==digest
+ print(d.name,count,'partitions',len(sums),'files verified')
+ assert count==(44 if v=='full' else 3)
+print('Image',sha(o/'Image'))
+print('Signed boot',read(s/'boot.sha256'))
+print('Rootfs',read(s/'rootfs.sha256'))
+print('EXE',sha(root/'out/q10pack/Q10Pack-P20-Lab22.exe'))
+assert (o/'power.js').read_bytes()==(s/'power.js').read_bytes()
+assert b'Lab22' in (o/'mtu3.ko').read_bytes() and b'bc12-recover' in (o/'q10_power.ko').read_bytes()
+assert 'CoreMark idle gating' in read(o/'test.log')
+print('LAB22_RELEASE_OK')

@@ -1,0 +1,30 @@
+#!/bin/sh
+# Direct UBIFS root on the REPART1 PMT. Failure drops to serial rescue.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+/bin/q10-root watchdog-stop || echo Q10_WATCHDOG_STOP_FAILED
+echo Q10_PRODUCT1_EARLY_BOOT
+fail() { echo "Q10_ROOT_BOOT_FAILED: $*" >/dev/console; exec setsid /bin/sh </dev/console >/dev/console 2>&1; }
+grep -aq 'mediatek,evb6890v1_64_cpe_nand' /sys/firmware/devicetree/base/compatible || fail board
+insmod /lib/q10/q10_pmt_repartition1.ko || fail pmt
+insmod /lib/q10/q10_nandx_repartition1.ko || fail nand
+[ "$(cat /sys/class/mtd/mtd43/name)" = rootfs_a ] || fail partition_name
+[ "$(cat /sys/class/mtd/mtd43/size)" = 501219328 ] || fail partition_size
+echo 1 >/sys/bus/platform/devices/11005000.nfi/store_armed || fail write_gate
+/bin/q10-root attach || fail ubi_attach
+mkdir -p /new_root
+mount -t ubifs ubi0:rootfs /new_root || fail ubifs_mount
+[ -x /new_root/sbin/init ] || fail missing_init
+# The kernel owns the port from probe. Hand explicit UCI overrides to
+# the normal service, without binding or unloading any USB driver.
+if [ -e /new_root/etc/q10/usb2-recovery ] || grep -q fastcharge /new_root/etc/config/q10usb;then
+ echo defer >/sys/bus/i2c/devices/4-005b/q10_power/negotiate || echo Q10_LAB31_CONFIG_DEFER_FAILED
+fi
+echo Q10_DIRECT_UBIFS_ROOT >/dev/console
+umount /proc
+umount /sys
+mount --move /dev /new_root/dev || fail move_dev
+exec switch_root /new_root /sbin/init
+fail switch_root

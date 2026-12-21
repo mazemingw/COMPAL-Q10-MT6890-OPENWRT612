@@ -1,0 +1,15 @@
+#!/bin/sh
+for d in /sys/class/net/*;do
+ case "$(readlink -f "$d/device")" in */usb[0-9]*/*) ;; *) continue;;esac
+ driver=$(basename "$(readlink "$d/device/driver")")
+ case "$driver" in r8152|r8153_ecm|asix|ax88179_178a|dm9601|cdc_ether|cdc_ncm)
+  echo "USB 网卡 · $driver · ${d##*/}";exit 0;;
+ esac
+done
+[ "$(cat /sys/class/udc/*/state 2>/dev/null)" = configured ] || { echo '未枚举';exit; }
+case "$(cat /tmp/q10/usb-kind 2>/dev/null)" in
+ Windows) echo 'Windows（推测）· 建议 RNDIS';;
+ Linux) echo 'Linux（推测）· 可选 NCM';;
+ macOS) echo 'macOS（推测）· 建议 ECM';;
+ *) echo '已连接 · 系统未知';;
+esac

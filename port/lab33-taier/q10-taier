@@ -1,0 +1,54 @@
+#!/bin/sh
+set -e
+umask 077
+dir=/tmp/q10/taier
+mkdir -p "$dir"
+cd "$dir"
+fail(){ echo '{"state":"failed"}';exit 0; }
+network(){
+  cops=$(timeout 3 q10-cell-cli --at_cmd 'AT+COPS?' 2>/dev/null || :)
+  case "$cops" in
+   *46015*|*广电*|*CBN*) Q10_NETWORK=广电;;
+   *46000*|*46002*|*46004*|*46007*|*46008*|*移动*|*CMCC*) Q10_NETWORK=移动;;
+   *46001*|*46006*|*46009*|*联通*|*UNICOM*) Q10_NETWORK=联通;;
+   *46003*|*46005*|*46011*|*电信*|*CTCC*) Q10_NETWORK=电信;;
+   *) Q10_NETWORK=;;
+  esac
+  export Q10_NETWORK
+}
+case "$1" in
+ status)
+  exec 9>busy
+  if flock -n 9;then
+   if [ -s result ];then
+    if grep -q '"state":"running"' result;then fail;fi
+    cat result
+   else flock -u 9; network; printf '{"state":"idle","registered":"%s"}\n' "$Q10_NETWORK";fi
+  elif [ -s result ] && grep -q '"state":"running"' result;then cat result
+  else echo '{"state":"running"}';fi;;
+ start)
+  . /usr/share/libubox/jshn.sh
+  read -r request || [ -n "$request" ] || fail
+  json_load "$request" || fail
+  json_get_var city city;json_get_var isp isp;json_get_var mode mode;json_get_var family family
+  case "$city" in auto|北京|天津|上海|重庆|石家庄|太原|呼和浩特|沈阳|长春|哈尔滨|南京|杭州|合肥|福州|南昌|济南|郑州|武汉|长沙|广州|南宁|海口|成都|贵阳|昆明|拉萨|西安|兰州|西宁|银川|乌鲁木齐) ;; *) fail;;esac
+  case "$isp" in auto|广电|移动|联通|电信) ;; *) fail;;esac
+  case "$mode" in single|multi|both) ;; *) fail;;esac
+
+  case "$city/$isp" in auto/*) :;;*/auto) fail;;esac
+  case "$family" in v4|v6|both) :;;*) fail;;esac
+  exec 9>busy
+  flock -n 9 || { echo '{"state":"running"}';exit 0; }
+  echo '{"state":"running","phase":"locate"}' >pending
+  mv -f pending result
+  nohup setsid /usr/libexec/q10-taier worker "$city" "$isp" "$mode" "$family" </dev/null >/dev/null 2>&1 &
+  echo '{"state":"running","phase":"locate"}';;
+ worker)
+  [ -e /proc/$$/fd/9 ] || exit 1
+  network
+  if ! timeout -s KILL 150 /usr/libexec/q10-taier-meter "$2" "$3" "$4" "$5" </dev/null >/dev/null 2>&1;then
+   echo '{"state":"failed","reason":"timeout"}' >pending
+   mv -f pending result
+  fi;;
+ *) fail;;
+esac

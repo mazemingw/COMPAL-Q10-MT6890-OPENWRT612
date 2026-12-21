@@ -1,0 +1,105 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+mount -t tmpfs tmpfs /tmp
+(
+set -ex
+mkdir -p /tmp/{q10,run,lock} /tmp/q10 /tmp/run /tmp/lock /tmp/.uci /sys/kernel/config
+mount -t configfs none /sys/kernel/config
+insmod /lib/q10/mtu3.ko
+test -d /sys/module/mtu3
+rmmod mtu3
+test ! -d /sys/module/mtu3
+insmod /lib/q10/host/mtu3.ko
+echo LAB9_MODULES_OK
+sh -n /usr/sbin/q10-charge
+echo "skip attached=2 carrier=1 state=configured" >/tmp/q10/charge-state
+/usr/libexec/rpcd/q10 call power | grep fastcharge_note
+echo LAB9_RPC_OK
+insmod /lib/q10/xhci-mtk-hcd.ko
+insmod /lib/q10/dummy_hcd.ko
+touch /tmp/q10/host-boot
+uci set q10usb.main.mode=host
+uci commit q10usb
+ip link add br-lan type bridge
+ip link set br-lan up
+ip addr add 192.168.77.1/24 dev br-lan
+ip netns add peer
+cd /sys/kernel/config/usb_gadget
+mkdir g
+cd g
+echo 0x1d6b >idVendor
+echo 0x0104 >idProduct
+mkdir functions/ecm.usb0 configs/c.1
+ln -s functions/ecm.usb0 configs/c.1
+udc=$(ls /sys/class/udc|head -1)
+for pass in 1 2;do
+ echo "$udc" >UDC
+ sleep 2
+ip link set usb0 netns peer
+ip -n peer addr add 192.168.77.2/24 dev usb0
+ip -n peer link set usb0 up
+ q10-host-lan
+ q10-ports >/tmp/report
+ cat /tmp/report
+ grep -q 'br-lan' /tmp/report
+ grep -q 'cdc_ether' /tmp/report
+ sleep 1
+ ping -I br-lan -c 3 -W 2 192.168.77.2
+ echo USB_PING_OK
+ ip -n peer link set usb0 netns 1
+ echo '' >UDC
+ sleep 1
+done
+echo USB_HOTPLUG_OK
+cd /
+mkdir -p /tmp/mock
+echo '#!/bin/sh' >/tmp/mock/ubus
+echo 'echo "$*" >>/tmp/net' >>/tmp/mock/ubus
+chmod +x /tmp/mock/ubus
+export PATH=/tmp/mock:$PATH
+rpc=/usr/libexec/rpcd/q10
+$rpc call data_off |grep true
+if q10-data enabled;then exit 1;fi
+test "$(uci get network.cellular.auto)" = 0
+test "$(uci get network.cellular6.auto)" = 0
+$rpc call redial|grep error
+$rpc call data_on|grep true
+q10-data enabled
+cat /tmp/net
+grep -q 'cellular6 down' /tmp/net
+grep -q 'cellular up' /tmp/net
+echo DATA_OK
+uname -a
+$rpc call build |grep Lab9
+uci set wireless.radio0.txpower=12
+uci commit wireless
+cat >/tmp/mock/iw <<'EOF'
+#!/bin/sh
+case "$*" in
+ "reg get") echo "country CN: DFS-FCC";;
+ "phy mwiphy0 info") echo "* 5745 MHz [149] (20.0 dBm)";;
+ "dev uap0 info") printf "channel 149 (5745 MHz)\ntxpower 8.00 dBm\n";;
+ *) echo "$*" >>/tmp/iwcmd;;
+esac
+EOF
+chmod +x /tmp/mock/iw
+q10-txpower uap0 status |grep 20
+q10-txpower uap0 mwiphy0 12
+grep -q "limit 1200" /tmp/iwcmd
+if q10-txpower uap0 mwiphy0 21;then exit 1;fi
+grep -q "txpower auto" /tmp/iwcmd
+echo WIFI_GUARD_OK
+$rpc call bench_run
+sleep 1
+$rpc call bench_run|grep running
+n=0
+while $rpc call bench|grep running;do n=$((n+1));test "$n" -le 55;sleep 2;done
+$rpc call bench |grep -q done
+echo LAB9_OK
+)
+cat /tmp/q10/coremark-*.log 2>/dev/null|grep -E 'ERROR|validated|Total time'
+
+poweroff -f

@@ -1,0 +1,15 @@
+#!/bin/sh
+. /lib/functions.sh
+include /lib/upgrade
+platform_do_upgrade "$IMAGE"
+rc=$?
+if [ "$rc" = 90 ]; then
+ echo 'Q10 upgrade interrupted after write. Use serial rescue or SP Flash Tool.' >/dev/console
+ exec /bin/sh </dev/console >/dev/console 2>&1
+fi
+[ "$rc" = 0 ] || echo 'Q10 update stopped before write, rebooting' >/dev/console
+sync
+sleep 2
+reboot -f
+sleep 5
+echo b >/proc/sysrq-trigger

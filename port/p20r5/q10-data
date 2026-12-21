@@ -1,0 +1,34 @@
+#!/bin/sh
+umask 077
+enabled() {
+ [ "$(uci -q get network.cellular.disabled)" != 1 ] && [ "$(uci -q get network.cellular.auto)" != 0 ]
+}
+error() { printf '{"error":"%s"}\n' "$1";exit 0; }
+case "$1" in
+ enabled) enabled;exit $?;;
+ data_on) auto=1;;
+ data_off) auto=0;;
+ *) exit 1;;
+esac
+mkdir -p /var/lock
+exec 9>/var/lock/q10-control-redial.lock
+flock -n 9 || error "正在重拨，请稍后重试"
+[ "$(uci -q get network.cellular.proto)" = q10cell ] && [ "$(uci -q get network.cellular6.device)" = @cellular ] || error "蜂窝接口配置已改变，请检查网络设置"
+[ "$(uci -q get network.cellular.disabled)" != 1 ] || error "接口已被禁用，请先在网络设置中启用"
+[ -z "$(uci -q changes network)" ] || error "请先应用或撤销网络设置中的待保存更改"
+# Isolate our two deltas from other LuCI transactions.
+tmp=$(mktemp -d /tmp/q10data.XXXXXX) || error "无法建立配置事务"
+trap 'rm -f "$tmp/network"; rmdir "$tmp" 2>/dev/null || :' EXIT
+uci -t "$tmp" set "network.cellular.auto=$auto" &&
+uci -t "$tmp" set "network.cellular6.auto=$auto" &&
+uci -t "$tmp" commit network || error "保存数据开关失败"
+[ "$(uci -q get network.cellular.auto)" = "$auto" ] && [ "$(uci -q get network.cellular6.auto)" = "$auto" ] || error "配置未生效，请刷新重试"
+if [ "$auto" = 0 ];then
+ ubus call network.interface.cellular6 down >/dev/null || fail=1
+ ubus call network.interface.cellular down >/dev/null || fail=1
+else
+ ubus call network.interface.cellular up >/dev/null || fail=1
+ ubus call network.interface.cellular6 up >/dev/null || fail=1
+fi
+[ -z "$fail" ] || error "已保存，但接口切换失败，请检查接口状态后重试"
+echo '{"ok":true}'

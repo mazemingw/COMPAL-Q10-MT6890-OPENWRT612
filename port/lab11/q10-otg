@@ -1,0 +1,21 @@
+#!/bin/sh
+# Deliberately separate from LAN hotplug: network setup may block.
+p=/sys/bus/i2c/devices/4-005b/q10_power/otg
+ready() {
+ [ -e /tmp/q10/host-boot ] && [ "$(cat /tmp/q10/usb-boot 2>/dev/null)" = host ] &&
+ [ "$(uci -q get q10usb.main.mode)" = host ] &&
+ [ -d /sys/module/xhci_mtk_hcd ] && [ -d /sys/module/mtu3 ] &&
+ [ -L /sys/bus/platform/devices/11201000.usb/driver ] || return 1
+ for bus in /sys/bus/usb/devices/usb*; do
+  [ -r "$bus/idVendor" ] || continue
+  case "$(readlink -f "$bus")" in */11201000.usb/*/usb[0-9]*|*/11200000.xhci*/usb*) return 0;; esac
+ done
+ return 1
+}
+off() { [ ! -w "$p" ] || echo off >"$p"; }
+trap 'off; exit 0' INT TERM HUP
+while [ -e /tmp/q10/host-boot ];do
+ if [ -w "$p" ] && ready; then echo host >"$p"; else off; fi
+ sleep 2
+done
+off

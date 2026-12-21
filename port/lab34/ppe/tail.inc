@@ -1,0 +1,210 @@
+/* SPDX-License-Identifier: GPL-2.0-only */
+/* The FOE is live DMA memory. A FIN can retire the entry while earlier
+ * segments are still queued. Never route using a cached tuple or peer. */
+enum q30_reason {
+	Q30_OK, Q30_CONTROL, Q30_UNSYNCED, Q30_EXPIRED, Q30_BUDGET,
+	Q30_RETIRED, Q30_TX, Q30_IDENTITY, Q30_OTHER, Q34_UDP_ZERO, Q34_UDP_LENGTH
+};
+struct q28_event {
+	u32 key, ring, idx, reason, sp, len, state, flags, tcp, path;
+	u32 drop_code, remaining, serial;
+	bool late, soft, non443, udp, v6;
+};
+struct q28_recent {
+	u32 key, cookie, path, budget, serial;
+	unsigned long expires;
+	bool valid, owner;
+};
+static struct q28_recent q28_slots[FOE_4TB_SIZ];
+static DEFINE_SPINLOCK(q28_lock);
+static struct q28_event q28_last, q30_first, q30_drop;
+static atomic64_t q34_zero, q34_length;
+static atomic64_t q30_control, q30_unsynced, q30_expired, q30_limit;
+static atomic64_t q30_transient, q30_cooldowns;
+static bool q30_saved;
+/* One full primary RX ring. This is a per-flow ceiling, not a fault threshold. */
+#define Q30_TAIL_MAX 512
+static void q30_bind(u32 key, u32 cookie, u32 path)
+{
+	spin_lock_bh(&q28_lock);
+	q28_slots[key] = (struct q28_recent){ .owner = true, .key = key,
+		.cookie = cookie, .path = path };
+	spin_unlock_bh(&q28_lock);
+}
+
+/* Last 256 successful bindings. This is observation only. Never derive a
+ * forwarding decision from the history. Serialize reuse with q28_admit(). */
+#define Q32_LOG_SIZE 256
+struct q32_flow {
+	u32 serial, key, path, sport, dport;
+	unsigned long start, last, retired;
+	u64 frames, bytes;
+	bool returned, established, udp, v6;
+};
+static struct q32_flow q32_log[Q32_LOG_SIZE];
+static u32 q32_serial;
+static void q32_track(u32 key, u32 cookie, u32 sport, u32 dport, bool udp, bool v6)
+{
+	struct q28_recent *owner = &q28_slots[key];
+	u32 id;
+
+	spin_lock_bh(&q28_lock);
+	if (owner->owner && owner->cookie == cookie) {
+		id = ++q32_serial;
+		if (!id) id = ++q32_serial;
+		owner->serial = id;
+		q32_log[id % Q32_LOG_SIZE] = (struct q32_flow){
+			.serial = id, .key = key, .path = owner->path,
+			.udp = udp, .v6 = v6, .sport = sport, .dport = dport, .start = jiffies };
+	}
+	spin_unlock_bh(&q28_lock);
+}
+static void q32_returned(u32 key, u32 cookie, bool established)
+{
+	struct q28_recent *owner = &q28_slots[key];
+	struct q32_flow *v;
+
+	spin_lock_bh(&q28_lock);
+	v = &q32_log[owner->serial % Q32_LOG_SIZE];
+	if (owner->owner && owner->cookie == cookie && owner->serial &&
+	    v->serial == owner->serial && v->key == key && !v->returned) {
+		v->returned = true;
+		v->established = established;
+		v->retired = jiffies;
+	}
+	spin_unlock_bh(&q28_lock);
+}
+static void q32_sent(const struct q28_event *rx)
+{
+	struct q32_flow *v;
+
+	if (!rx->serial) return;
+	spin_lock_bh(&q28_lock);
+	v = &q32_log[rx->serial % Q32_LOG_SIZE];
+	if (v->serial == rx->serial && v->key == rx->key && v->path == rx->path) {
+		v->frames++;
+		v->bytes += rx->len;
+		v->last = jiffies;
+	}
+	spin_unlock_bh(&q28_lock);
+}
+
+static atomic64_t q28_fin, q28_tail, q28_soft, q28_hard, q28_stale;
+static unsigned long q28_until, q29_last_soft;
+static bool q28_cooling;
+static unsigned int q28_burst;
+
+static bool q28_pending(unsigned long now)
+{
+	return READ_ONCE(q28_cooling) && time_before(now, READ_ONCE(q28_until));
+}
+
+static bool q28_recent_key(const struct q28_recent *s, const struct q28_event *e,
+			   unsigned long now)
+{
+	return s->valid && s->key == e->key && time_before(now, s->expires) &&
+	       e->reason == HIT_BIND_FORCE_TO_CPU && e->sp == 10;
+}
+
+/* Called under q28_lock only after the peer and both NAT tuples match.
+ * A collision or a reused connection never admits a late frame. */
+static bool q28_admit(struct q28_recent *s, struct q28_event *e, u32 cookie,
+		      unsigned long now, bool data_ack, bool synced)
+{
+	/* Even a short connection that retired before the first EDMA RX has
+	 * a binding owner. It may be dropped locally but never forwarded on
+	 * the strength of that owner alone. */
+	if (!s->owner || s->key != e->key || s->cookie != cookie || s->path != e->path ||
+	    e->reason != HIT_BIND_FORCE_TO_CPU || e->sp != 10) {
+		e->drop_code = Q30_IDENTITY;
+		return false;
+	}
+	e->serial = s->serial;
+	if (e->udp)
+		return e->state == BIND;
+	if (e->state == BIND && e->tcp == TCP_CONNTRACK_ESTABLISHED) {
+		s->valid = true;
+		s->budget = Q30_TAIL_MAX;
+		s->expires = now + msecs_to_jiffies(100);
+		return true;
+	}
+	if ((e->state != BIND && e->state != FIN) ||
+	    (e->tcp != TCP_CONNTRACK_ESTABLISHED &&
+	     e->tcp != TCP_CONNTRACK_FIN_WAIT && e->tcp != TCP_CONNTRACK_CLOSE_WAIT))
+		return false;
+
+	e->remaining = s->budget;
+	if (!data_ack)
+		e->drop_code = Q30_CONTROL;
+	else if (!s->valid || !synced)
+		e->drop_code = Q30_UNSYNCED;
+	else if (!q28_recent_key(s, e, now))
+		e->drop_code = Q30_EXPIRED;
+	else if (!s->budget)
+		e->drop_code = Q30_BUDGET;
+	else {
+		s->budget--;
+		e->late = true;
+		return true;
+	}
+	e->soft = true;
+	return false;
+}
+
+static void q28_record(struct q28_event *e, bool sent)
+{
+	unsigned long now = jiffies;
+
+	if (sent && !e->late)
+		return;
+	spin_lock_bh(&q28_lock);
+	q28_last = *e;
+	if (sent) {
+		atomic64_inc(&q28_tail);
+		goto out;
+	}
+	if ((e->state == INVALID || e->state == UNBIND) &&
+	    q28_recent_key(&q28_slots[e->key], e, now)) {
+		e->soft = true;
+		e->drop_code = Q30_RETIRED;
+	}
+	if (!e->drop_code)
+		e->drop_code = Q30_OTHER;
+	if (!q30_saved) {
+		q30_first = *e;
+		q30_saved = true;
+	}
+	q30_drop = *e;
+	if (!e->soft) {
+		atomic64_inc(&q28_hard);
+		goto out;
+	}
+	atomic64_inc(&q28_soft);
+	switch (e->drop_code) {
+	case Q34_UDP_ZERO: atomic64_inc(&q34_zero); break;
+	case Q34_UDP_LENGTH: atomic64_inc(&q34_length); break;
+	case Q30_CONTROL: atomic64_inc(&q30_control); break;
+	case Q30_UNSYNCED: atomic64_inc(&q30_unsynced); break;
+	case Q30_EXPIRED: atomic64_inc(&q30_expired); break;
+	case Q30_BUDGET: atomic64_inc(&q30_limit); break;
+	case Q30_RETIRED: atomic64_inc(&q28_stale); break;
+	case Q30_TX: atomic64_inc(&q30_transient); break;
+	}
+	/* No global pause for a verified connection closing normally. A
+	 * burst of overruns, or TX pressure, routes new flows to software.
+	 * Repeated frames in the same burst cannot extend this interval. */
+	if (e->drop_code == Q30_CONTROL || e->drop_code == Q30_UNSYNCED ||
+	    e->drop_code == Q30_EXPIRED || q28_pending(now))
+		goto out;
+	if (!time_before(now, q29_last_soft + HZ))
+		q28_burst = 0;
+	q29_last_soft = now;
+	if (++q28_burst >= 16 || e->drop_code == Q30_TX) {
+		q28_burst = 0;
+		atomic64_inc(&q30_cooldowns);
+		WRITE_ONCE(q28_until, now + 5 * HZ);
+		WRITE_ONCE(q28_cooling, true);
+	}
+out:
+	spin_unlock_bh(&q28_lock);
+}

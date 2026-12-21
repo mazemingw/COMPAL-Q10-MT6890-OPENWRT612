@@ -4,6 +4,12 @@
 #define Q10_STORE_END   0x3fe80000ULL
 #define Q10_STORE_PAGE 4096U
 #define Q10_STORE_BLOCK 262144U
+/* Factory IMEI write-permission unlock: modem firmware partitions (md1img A/B).
+ * md1img_a offset 0x0d300000 size 0x5000000; md1img_b offset 0x15580000. */
+#define Q10_MD1_A_START 0x0d300000ULL
+#define Q10_MD1_A_END   0x12300000ULL
+#define Q10_MD1_B_START 0x15580000ULL
+#define Q10_MD1_B_END   0x1a580000ULL
 enum q10_store_operation { Q10_STORE_NONE, Q10_STORE_PROGRAM, Q10_STORE_ERASE };
 struct q10_store_context {
  int armed;
@@ -14,8 +20,13 @@ struct q10_store_context {
 static inline int q10_store_range(unsigned long long offset,
  unsigned long long length,unsigned int alignment)
 {
- return length && alignment && offset>=Q10_STORE_START && offset<Q10_STORE_END &&
-  length<=Q10_STORE_END-offset && !(offset%alignment) && !(length%alignment);
+ unsigned long long end;
+ if(!length || !alignment || (offset%alignment) || (length%alignment)) return 0;
+ end=offset+length;
+ if(offset>=Q10_STORE_START && end<=Q10_STORE_END) return 1;
+ if(offset>=Q10_MD1_A_START && end<=Q10_MD1_A_END) return 1;
+ if(offset>=Q10_MD1_B_START && end<=Q10_MD1_B_END) return 1;
+ return 0;
 }
 static inline int q10_store_enter(struct q10_store_context *ctx,const void *owner,
  unsigned int operation,unsigned long long offset,unsigned long long length)

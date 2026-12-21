@@ -1,0 +1,26 @@
+CAT Q10 · P20-Lab13 · GPIO41 主机供电测试版
+
+本次改动
+从 BM1R1A.GLO_023.040 移植 GPIO41 主机开关和 RT9467 硬件引脚控制。由 q10_power 统一管理。只在主机模式、Type-C 角色和外部电压等检查通过后启用，退出时先拉低 GPIO41 再清使能位。引脚不可用时禁止输出，不回退到软件升压。
+沿用低档测试参数 5.05 V、0.7 A 过载保护档，0.7 A 并非精确限流值。保留 4.75 V 下限、5.25 V 停供、温度与电池保护。软件按 ADC 采样值动作，无法限制瞬时峰值。保留原有充电策略，没有照搬原厂未公开寄存器时序。尚未在实机确认 GPIO41 的板级连接及 RTL8156 带载表现。
+
+刷机前请先备份。三分区与完整包二选一
+1. 已重排 44 分区并在用 Lab12 的 Q10，优先用三分区包。在刷机电脑运行 Q10Pack-P20-Lab13.exe，选择“增量包 · 已重排”。使用生成目录中的 flash-update.xml，仅 Download Only，确认 boot_a、boot_b 和 rootfs_a，不要格式化。两个启动槽都会覆盖，根分区的配置和文件会清空。XML 使用绝对路径，生成后不要移动目录。
+2. 需要生成完整包时，选择“完整包 · 读取备份”，读取这台设备自己的完整 ROM 备份，支持原版 46 分区或已重排 44 分区。校验并生成后入口为 flash-full.xml。完整包含本机专属数据，不能分享或用于其他设备。
+3. 本版设备树有改动。必须配套更新 boot 和 rootfs，旧内核单刷网页包无法启用 GPIO41。
+
+RTL8156 直插测试
+1. 确认电池电量充足。通过 Q10 Wi-Fi 打开 192.168.77.1。进入“基带状态 → USB-C 工作模式 → 主机 · USB 网卡接 LAN”，保存并重启。默认 RNDIS。主机模式停用 USB 电脑管理和快充，切回 RNDIS 需重启。
+2. 拔掉充电器，直接插入 RTL8156。不要同时接充电器或供电分线。用网线接单台电脑，电脑设为自动获取 IP。此口接入 Q10 的 LAN，不接已有 DHCP 的办公网络。
+3. 点击“刷新网卡状态”，查看 OTG 输出、USB 速率、网卡驱动和 LAN 桥接。确认 GPIO41 为高电平、OTG 显示有效电压。先观察 60 秒，再测试传输。若异常发热、反复保护或提示关闭异常，请拔下网卡，停止测试。
+4. 故障后可先拔下网卡，在重启前进入“基带状态 → 导出 USB 诊断”，保存 Q10-USB-Lab13-*.json。若还能导出内核日志，请一并保留。页面保留本次启动最近一次故障，下一次故障会覆盖记录，重启后清除。
+
+USB 诊断文件
+otg_state、otg_uv 为当前状态和输出。保护后显示 0 不代表故障瞬间的电压。
+otg_diag 中 pin_available 是是否已获得控制引脚，gpio41 是当前电平，trip_gpio41 是保护前最后一次读取值。引脚电平不代表实际输出电压。gpio-missing 表示没有取得引脚，gpio-not-high / gpio-not-low 表示读回电平不符，pin-mode-lost 表示硬件控制位已丢失。
+otg_diag 中的 trip_reason 是最近一次故障原因。trip_prev_uv 是上次有效输出，trip_sample_uv 是本次电压样本，单位为微伏。-1 表示没有有效电压样本。trip_adc_raw 为负数时表示采样错误码。未采集的寄存器字段会省略。
+trip_ctrl、trip_stat、trip_fault、trip_irq 为十进制寄存器读数。trip_count 为本次开机记录的故障次数，trip_uptime_s 为故障时开机秒数。
+vbus-high / vbus-low 表示实测电压达到上限或低于下限。adc-error 表示采样失败。boost-off 表示升压使能位关闭。boost-overload 是芯片报告过载。boost-bat-uv 是电池欠压事件。boost-mid-ov 是 VMID 过压事件。
+
+芯片参数参考 Richtek RT9467 DS-02，第 11、32、37 页
+https://www.richtek.com/assets/product_file/RT9467/RT9467_DS-02.pdf

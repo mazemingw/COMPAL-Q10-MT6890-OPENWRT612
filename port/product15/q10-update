@@ -1,0 +1,53 @@
+#!/bin/sh
+set -eu
+umask 077
+d=/tmp/q10-update
+mkdir -p "$d"
+[ ! -L "$d" ] && [ -d "$d" ] || exit 1
+chmod 700 "$d"
+case "$1" in
+ ready)
+ [ ! -d "$d/lock" ] || exit 1
+ rm -f "$d/part" "$d/image.ubi" "$d/approved" "$d/config.tgz"
+ df -k /tmp | awk 'END{print $4}'
+ exit;;
+ append)
+ [ ! -d "$d/lock" ] && [ -f "$d/part" ] && [ ! -L "$d/part" ] && [ ! -L "$d/image.ubi" ] || exit 1
+ case "$2" in ''|*[!0-9]*) exit 1;; esac
+ [ "$2" -le 199229440 ] || exit 1
+ touch "$d/image.ubi"
+ [ "$(wc -c <"$d/image.ubi")" = "$2" ] || exit 1
+ [ "$(wc -c <"$d/part")" -le 8388608 ] || exit 1
+ cat "$d/part" >>"$d/image.ubi"
+ rm -f "$d/part";;
+ verify) exec /usr/libexec/q10-image verify;;
+ apply)
+ mkdir "$d/lock" || exit 1
+ trap 'rmdir "$d/lock" 2>/dev/null || true' EXIT
+ stamp=$(/usr/libexec/q10-image verify)
+ [ "$3" = "${stamp#* }" ] && [ -n "$3" ] || exit 1
+ [ "$(awk '/^MemAvailable:/{print $2}' /proc/meminfo)" -ge 60000 ] || { echo LOW_MEMORY;exit 1; }
+ [ "$(df -k /tmp | awk 'END{print $4}')" -ge 24576 ] || exit 1
+ rm -f "$d/config.tgz"
+ case "$2" in
+ keep)
+  cd /
+  set -- etc/config etc/shadow
+  for f in etc/dropbear etc/uhttpd.crt etc/uhttpd.key etc/crontabs etc/hosts etc/rc.local etc/sysupgrade.conf;do
+   if [ -e "$f" ];then set -- "$@" "$f";fi
+  done
+  tar czf "$d/config.tgz" "$@"
+  tar tzf "$d/config.tgz" >/dev/null;;
+ clean) ;;
+ *) exit 1;;
+ esac
+ echo "${stamp#* }" >"$d/approved"
+ /sbin/sysupgrade -T -n "$d/image.ubi" >&2
+ /etc/init.d/q10-upgrade start
+ trap - EXIT
+ echo QUEUED;;
+ run)
+ sleep 3
+ /sbin/sysupgrade -n "$d/image.ubi" || { rm -f "$d/approved"; rmdir "$d/lock"; exit 1; };;
+ *) exit 1;;
+esac

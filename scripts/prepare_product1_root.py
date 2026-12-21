@@ -221,11 +221,12 @@ menus={
  'admin/services/q10-apn':{'title':'APN 设置','order':58,'action':{'type':'view','path':'q10/apn'},'depends':{'acl':['luci-proto-q10cell']}},
  'admin/services/q10-bands':{'title':'频段与小区控制','order':59,'action':{'type':'view','path':'q10/bands'},'depends':{'acl':['luci-app-q10']}},
  'admin/services/q10-at':{'title':'AT 工具','order':60,'action':{'type':'view','path':'q10/at'},'depends':{'acl':['luci-app-q10']}},
+ 'admin/services/q10-imei':{'title':'IMEI / 工厂调试','order':61,'action':{'type':'view','path':'q10/imei'},'depends':{'acl':['luci-app-q10']}},
  'admin/status/q10':{'title':'Q10 基带状态','order':15,'action':{'type':'view','path':'q10/overview'},'depends':{'acl':['luci-app-q10']}},
  'admin/services/easytier':{'title':'EasyTier','order':65,'action':{'type':'view','path':'q10/easytier'},'depends':{'acl':['luci-app-q10-easytier']}}}
 put('usr/share/luci/menu.d/luci-app-q10.json',json.dumps(menus,ensure_ascii=False))
 acl={
- 'luci-app-q10':{'description':'Q10 modem management','read':{'ubus':{'q10':['status','cpu','power','radio','presets','control_status']}},'write':{'ubus':{'q10':['redial','at','set_bands','lock_cell','reset_bands','reset_cell']}}},
+ 'luci-app-q10':{'description':'Q10 modem management','read':{'ubus':{'q10':['status','cpu','power','radio','presets','control_status','imei_status']}},'write':{'ubus':{'q10':['redial','at','set_bands','lock_cell','reset_bands','reset_cell','imei_write','imei_apply','imei_rollback']}}},
  'luci-proto-q10cell':{'description':'Q10 cellular configuration','read':{'uci':['network']},'write':{'uci':['network']}},
  'luci-app-q10-easytier':{'description':'EasyTier configuration','read':{'uci':['easytier'],'ubus':{'file':['read']},'file':{'/etc/easytier/config.toml':['read']}},'write':{'uci':['easytier'],'ubus':{'file':['write']},'file':{'/etc/easytier/config.toml':['write']}}}}
 put('usr/share/rpcd/acl.d/luci-app-q10.json',json.dumps(acl))

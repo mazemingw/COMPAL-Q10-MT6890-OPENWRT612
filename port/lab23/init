@@ -1,0 +1,51 @@
+#!/bin/sh
+# Direct UBIFS root on the REPART1 PMT. Failure drops to serial rescue.
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+/bin/q10-root watchdog-stop || echo Q10_WATCHDOG_STOP_FAILED
+echo Q10_PRODUCT1_EARLY_BOOT
+fail() { echo "Q10_ROOT_BOOT_FAILED: $*" >/dev/console; exec setsid /bin/sh </dev/console >/dev/console 2>&1; }
+grep -aq 'mediatek,evb6890v1_64_cpe_nand' /sys/firmware/devicetree/base/compatible || fail board
+insmod /lib/q10/q10_pmt_repartition1.ko || fail pmt
+insmod /lib/q10/q10_nandx_repartition1.ko || fail nand
+[ "$(cat /sys/class/mtd/mtd43/name)" = rootfs_a ] || fail partition_name
+[ "$(cat /sys/class/mtd/mtd43/size)" = 501219328 ] || fail partition_size
+echo 1 >/sys/bus/platform/devices/11005000.nfi/store_armed || fail write_gate
+/bin/q10-root attach || fail ubi_attach
+mkdir -p /new_root
+mount -t ubifs ubi0:rootfs /new_root || fail ubifs_mount
+[ -x /new_root/sbin/init ] || fail missing_init
+# Advisory: boot failures here must not drop storage or serial rescue.
+# Use the mounted image for USB modules and respect persistent recovery/opt-out.
+early_sink() {
+ local m=/new_root/lib/q10 p=/sys/bus/i2c/devices/4-005b/q10_power
+ [ -w "$p/negotiate" ] || return 1
+ [ ! -e /new_root/etc/q10/usb2-recovery ] || return 1
+ [ -r /new_root/etc/config/q10usb ] || return 1
+ grep -q fastcharge /new_root/etc/config/q10usb && return 1
+ insmod "$m/q10_usb_guard.ko" || return 1
+ insmod "$m/q10_usb_switch.ko" || return 1
+ insmod "$m/spmi-mtk-pmif.ko" || return 1
+ insmod "$m/q10_vusb.ko" enable=1 || return 1
+ for link in /sys/bus/platform/drivers/mtk-tphy/*11e30000*;do
+  [ -L "$link" ] || continue
+  echo "${link##*/}" >/sys/bus/platform/drivers/mtk-tphy/unbind || return 1
+ done
+ insmod "$m/q10_tphy_sdk.ko" || return 1
+ insmod "$m/mtu3.ko" || return 1
+ for udc in /sys/class/udc/*;do
+  [ -e "$udc" ] || continue
+  echo early >"$p/negotiate"
+  return $?
+ done
+ return 1
+}
+if early_sink;then echo Q10_LAB23_EARLY_SINK;else echo Q10_LAB23_DEFER_USB;fi
+echo Q10_DIRECT_UBIFS_ROOT >/dev/console
+umount /proc
+umount /sys
+mount --move /dev /new_root/dev || fail move_dev
+exec switch_root /new_root /sbin/init
+fail switch_root

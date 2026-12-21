@@ -1,0 +1,62 @@
+#!/bin/sh
+set -eu
+case "$(uname -r)" in *-q10-openwrt-nvmex-P20) ;; *) echo 'Wrong kernel version';exit 1;;esac
+if [ ! -d /sys/module/q10_usb_guard ];then insmod /lib/q10/q10_usb_guard.ko;fi
+# Type-C SuperSpeed lane mux (PTN36241G/FUSB304, GPIO92..95). Mainline has
+# no driver for the stock "mediatek,typec_switch" node, so these pins stay
+# in the unconfigured LK state unless this module sets them before U3 training.
+if [ ! -d /sys/module/q10_usb_switch ] && [ -f /lib/q10/q10_usb_switch.ko ];then
+ insmod /lib/q10/q10_usb_switch.ko 2>/dev/null || logger -t q10 'USB3 data switch init failed; Type-C SS mux may be unconfigured'
+fi
+# Stock ssusb takes its analog rail from the MT6330 "vusb" 3.0V LDO. Mainline
+# mtu3 requires a vusb33 regulator and enables it; the device tree supplies an
+# always-on placeholder, so the real rail is switched on here before the
+# controller probes. Without it the USB3 PHY stays in RxDetect. Best effort:
+# USB2 must still come up if the rail cannot be touched.
+if [ ! -d /sys/module/spmi_mtk_pmif ] && [ -f /lib/q10/spmi-mtk-pmif.ko ];then
+ insmod /lib/q10/spmi-mtk-pmif.ko 2>/dev/null || true
+fi
+n=0
+while [ "$n" -lt 10 ] && [ -z "$(ls /sys/bus/spmi/devices 2>/dev/null)" ];do sleep 1;n=$((n+1));done
+if [ ! -d /sys/module/q10_vusb ] && [ -f /lib/q10/q10_vusb.ko ];then
+ insmod /lib/q10/q10_vusb.ko enable=1 2>/dev/null || logger -t q10 'VUSB 3.0V rail enable failed; USB3 may stay in RxDetect'
+fi
+if [ ! -d /sys/module/mtu3 ] && [ ! -d /sys/module/q10_tphy_sdk ] && [ -f /lib/q10/q10_tphy_sdk.ko ];then
+ for link in /sys/bus/platform/devices/*11e30000*/driver;do
+  [ -L "$link" ] || continue
+  if [ "$(basename "$(readlink "$link")")" = mtk-tphy ];then
+   dev=${link%/driver};echo "${dev##*/}" >/sys/bus/platform/drivers/mtk-tphy/unbind
+  fi
+ done
+ insmod /lib/q10/q10_tphy_sdk.ko
+fi
+mkdir -p /tmp/q10
+if [ -f /tmp/q10/usb-boot ] && [ "$(cat /tmp/q10/usb-boot)" = auto ] && [ -e /sys/kernel/config/usb_gadget/q10/UDC ];then exit 0;fi
+if [ ! -s /tmp/q10/usb-boot ];then
+ (uci -q get q10usb.main.mode || echo rndis) >/tmp/q10/usb-boot
+fi
+mode=$(cat /tmp/q10/usb-boot)
+if [ "$mode" = auto ] || [ "$mode" = host ];then
+ [ -d /sys/module/xhci_mtk_hcd ] || insmod /lib/q10/xhci-mtk-hcd.ko
+fi
+if [ ! -d /sys/module/mtu3 ];then
+ if [ -e /etc/q10/usb2-recovery ];then insmod /lib/q10/mtu3.ko q10_usb2=1;else insmod /lib/q10/mtu3.ko;fi
+fi
+n=0
+while [ "$n" -lt 8 ] && [ -z "$(ls /sys/class/udc)" ];do sleep 1;n=$((n+1));done
+if [ -z "$(ls /sys/class/udc)" ];then
+ logger -t q10 'SuperSpeed controller failed; retrying with USB2 recovery'
+ rmmod mtu3
+ insmod /lib/q10/mtu3.ko q10_usb2=1
+ sleep 2
+fi
+udc=$(ls /sys/class/udc | head -n 1)
+[ -n "$udc" ] || { echo 'USB controller unavailable';exit 1; }
+if [ "$mode" != host ];then q10-usb-config "$udc";fi
+p=/sys/bus/i2c/devices/4-005b/q10_power
+if [ "$mode" = auto ] || [ "$mode" = host ];then
+ [ -d /sys/module/xhci_mtk_hcd ] || exit 1
+fi
+case "$mode" in auto) m=0;; host) m=2;; *) m=1;; esac
+case "$(uci -q get q10usb.main.fastcharge)" in ''|1) fast=1;; *) fast=0;; esac
+echo "ready $m $fast" >"$p/negotiate"

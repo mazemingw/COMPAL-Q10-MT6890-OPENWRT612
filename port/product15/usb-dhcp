@@ -1,0 +1,15 @@
+#!/bin/sh
+if [ "$DNSMASQ_INTERFACE" = usb0 ];then
+ case "$ACTION" in
+  add|update)
+   case "$DNSMASQ_VENDOR_CLASS" in
+    MSFT*) kind=Windows;;
+    *dhcpcd*|*linux*|*Linux*|*dhclient*) kind=Linux;;
+    *macOS*|*Macintosh*|*MacOS*) kind=macOS;;
+    *) kind=unknown;;
+   esac
+   mkdir -p /tmp/q10
+   echo "$kind" >/tmp/q10/usb-kind;;
+  remove) rm -f /tmp/q10/usb-kind;;
+ esac
+fi

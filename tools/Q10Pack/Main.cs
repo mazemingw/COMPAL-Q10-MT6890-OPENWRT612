@@ -101,14 +101,16 @@ sealed class MainWindow {
      try{await Task.Run(()=>Package.Verify(selected));}catch{selected.OwnNv=selected.OwnHash=null;throw;}
     }
     valid=true;
-    checks.Text="校验通过   ·   "+(selected.NewLayout?"新版 44 分区":"原版 46 分区")+"   ·   0.99 GB";
+    checks.Text="校验通过   ·   "+(selected.NewLayout?"新版 44 分区":"原版 46 分区")+(selected.LoaderBytes==238056?" · ROM_0 兼容引导":" · 标准引导");
     checks.ToolTip="SHA-256   "+selected.Hash;
     pack.Text=selected.NewLayout?"沿用 44 分区布局，替换 boot 和 rootfs":"46 → 44 分区，替换 boot 和 rootfs";
     Status(selected.OwnNv!=null?"已校验补充的 nvdata。请再次确认来自同一台设备。":"适用于所选备份对应的那台 Q10。旧系统配置和用户文件不会迁入新系统。");
    }else{
     var fw=(Firmware)versions.SelectedItem;
     bool delta=Delta;
-    if(delta&&MessageBox.Show(window,"仅适用于已重排的 44 分区设备。刷写将清空原有 rootfs 配置和记录。"+(fw.Development?"将覆盖 boot_a、boot_b 和 rootfs_a。请先备份。是否生成 P20-"+Firmware.Edition+" 三分区包？":fw.DualLab?"两个启动槽均会覆盖为 "+Firmware.LabName+"，旧 B 槽内核不再保留。请先备份。是否生成 boot_a、boot_b、rootfs_a 三分区包？":fw.Lab6?"Lab6 仅供 P20 A 槽启动设备测试。是否生成仅含 boot_a 和 rootfs_a 的增量包？":"是否生成只含 boot 和 rootfs 的增量包？"),"确认布局",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+    if(fw.P16Power && Firmware.HasDirectPower &&
+       MessageBox.Show(window,fw.ProfileNote+"\n\n确认生成直供电版"+(delta?"三分区包":"完整包")+"？","直供电版 · 特殊需求",MessageBoxButton.YesNo,MessageBoxImage.Warning,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
+    if(delta&&MessageBox.Show(window,"仅适用于已重排的 44 分区设备。刷写将清空原有 rootfs 配置和记录。"+(fw.Development?"将覆盖 boot_a、boot_b 和 rootfs_a。请先备份。是否生成 "+fw.Name+" 三分区包？":fw.DualLab?"两个启动槽均会覆盖为 "+Firmware.LabName+"，旧 B 槽内核不再保留。请先备份。是否生成 boot_a、boot_b、rootfs_a 三分区包？":fw.Lab6?"Lab6 仅供 P20 A 槽启动设备测试。是否生成仅含 boot_a 和 rootfs_a 的增量包？":"是否生成只含 boot 和 rootfs 的增量包？"),"确认布局",MessageBoxButton.YesNo,MessageBoxImage.Question,MessageBoxResult.No)!=MessageBoxResult.Yes)return;
     output=await Task.Run(()=>Package.Build(selected,fw,delta));
     pack.Text=delta?"已生成 · flash-update.xml · "+(fw.Lab6?"2":"3")+" 个分区":"已生成   ·   flash-full.xml   ·   44 个分区";pack.ToolTip=output;
     Status("保存至    "+output);
@@ -149,7 +151,10 @@ sealed class MainWindow {
    if(busy||versions.SelectedIndex<0)return;
    var fw=(Firmware)versions.SelectedItem;output=null;pack.ToolTip=null;
    pack.Text=valid?"将注入 "+fw.Name+" · 44 分区":"按 44 分区布局打包，保留原始备份";
-   Status(fw.Internal?"使用内置的 "+fw.Name+"，生成到下载文件夹":"本地镜像    "+fw.Folder);
+   if(fw.ProfileNote.Length>0){
+    versions.ToolTip=fw.ProfileNote;
+    Status(fw.P16Power?"直供电版仅限无电池等特殊需求，有电池请选普通版。此版不支持 OTG。":fw.ProfileNote,fw.P16Power);
+   }else {versions.ToolTip=fw.Name;Status(fw.Internal?"使用内置的 "+fw.Name+"，生成到下载文件夹":"本地镜像    "+fw.Folder);}
    Update();
   };
   pick.Click+=(s,e)=>Pick();verify.Click+=async(s,e)=>await Run(false);build.Click+=async(s,e)=>await Run(true);
@@ -162,6 +167,10 @@ sealed class MainWindow {
   Package.Status=(n,msg)=>window.Dispatcher.Invoke(()=>{progress.Value=n;Status(msg+"    "+n+"%");});
   Status("输出到下载文件夹    ·    使用所选备份的设备数据    ·    不写入设备");
   if(Firmware.Latest.Development)Status("P20-"+Firmware.Edition+" · 请先选择本机完整备份，校验后生成 44 分区完整包");
+  if(Firmware.Latest.ProfileNote.Length>0){
+   versions.ToolTip=Firmware.Latest.ProfileNote;
+   Status("有电池请选普通版。直供电版仅供无电池单板等特殊需求使用。两版默认关闭 2.4 GHz。");
+  }
   if(Firmware.Latest.Lab6)Status("P20 PPE Lab6 实验版 · 含 R4 快充 · 仅生成文件，不写入设备");
   if(Firmware.Latest.DualLab)Status("PPE "+Firmware.LabName+" 双槽版 · 含 PPE 诊断与 R4 快充 · 仅生成文件");
   Update();

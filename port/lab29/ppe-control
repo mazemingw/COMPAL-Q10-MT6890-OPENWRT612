@@ -1,0 +1,88 @@
+#!/bin/sh
+# Only procd manages the kernel switch. fw4 keeps its software flowtable.
+set -u
+status=/proc/q10_ppe_status
+ctrl=/proc/q10_ppe_enable
+state=/tmp/q10-ppe-mode
+last=
+latch=
+watch=
+prev_rx=0
+prev_bind=0
+backoff=0
+strikes=0
+report() {
+ [ "$last" = "$1" ] && [ -f "$state" ] && return
+ printf '%s\n' "$1" >"$state.$$" && mv -f "$state.$$" "$state"
+ last="$1"
+}
+pause() {
+ if [ -w "$ctrl" ] && [ "$last" != "$1" ]; then
+  echo 0 >"$ctrl" 2>/dev/null || :
+ fi
+ watch=
+ report "$1"
+}
+fault() { latch=$1; pause "$1"; }
+tick() {
+ if [ "$(uci -q get firewall.q10ppe.enabled)" != 1 ] ||
+    [ "$(uci -q get 'firewall.@defaults[0].flow_offloading')" != 1 ] ||
+    [ "$(uci -q get 'firewall.@defaults[0].flow_offloading_hw')" = 1 ]; then
+  latch=; backoff=0; strikes=0; pause disabled;return
+ fi
+ if [ -n "$latch" ];then pause "$latch";return;fi
+ if [ "$backoff" -gt 0 ];then backoff=$((backoff-1));pause no_rx;return;fi
+ if [ ! -r "$status" ] || [ ! -w "$ctrl" ];then pause missing;return;fi
+ # Explicit allow-list of numeric fields. Never evaluate proc text as shell.
+ lab= stage= errno= med_ready= med_consumed= med_rejected= nonhost= bid_mismatch= hard_drop= cooldown= binding_enabled= paused= bind_transitions= edma_rx= bridge_ifindex=
+ for pair in $(cat "$status");do
+  key=${pair%%=*}; val=${pair#*=}
+  case "$val" in ''|*[!0-9-]*) continue;; esac
+  case "$key" in
+   lab|stage|errno|med_ready|med_consumed|med_rejected|nonhost|bid_mismatch|hard_drop|cooldown|binding_enabled|paused|bind_transitions|edma_rx|bridge_ifindex) export "$key=$val";;
+  esac
+ done
+ if [ "$lab" != 29 ];then pause missing;return;fi
+ if [ "$hard_drop" != 0 ] || [ "$med_rejected" != 0 ] || [ "$bid_mismatch" != 0 ] ||
+    [ "$nonhost" != 0 ] || { [ "$errno" != 0 ] && [ "$errno" != -110 ]; } ||
+    { [ "$stage" = 4 ] && [ "$binding_enabled" != 1 ]; };then fault driver;return;fi
+ if [ "$med_ready" != 1 ] || [ "$bridge_ifindex" = 0 ] ||
+    [ ! -e /sys/class/net/ccmni2 ] || [ "$(cat /sys/class/net/br-lan/carrier 2>/dev/null)" != 1 ];then pause link;return;fi
+ ft=$(nft list flowtable inet fw4 ft 2>/dev/null) || { pause firewall;return; }
+ case "$ft" in *'flags offload'*) pause firewall;return;; esac
+ case "$ft" in *'"br-lan"'*) :;; *) pause firewall;return;; esac
+ case "$ft" in *'"ccmni2"'*) :;; *) pause link;return;; esac
+ if ! nft list chain inet fw4 forward 2>/dev/null | grep -Eq 'flow (add|offload) @ft';then pause firewall;return;fi
+ if [ "$stage" = 3 ];then report starting;return;fi
+ if { [ "$stage" != 2 ] && [ "$stage" != 4 ]; } || [ "${med_consumed:-0}" -lt 1000 ];then pause warmup;return;fi
+ if [ "$cooldown" != 0 ];then report cooldown;return;fi
+ if [ "$edma_rx" != "$prev_rx" ];then watch=; strikes=0
+ elif [ "$bind_transitions" != "$prev_bind" ] && [ -z "$watch" ];then watch=0
+ fi
+ prev_rx=$edma_rx;prev_bind=$bind_transitions
+ if [ -n "$watch" ];then
+  watch=$((watch+1))
+  if [ "$watch" -ge 5 ];then
+   strikes=$((strikes+1))
+   if [ "$strikes" -ge 3 ];then fault stalled
+   else backoff=9;pause no_rx;fi
+   return
+  fi
+ fi
+ if ! echo 1 >"$ctrl" 2>/dev/null;then pause retry;return;fi
+ if [ "$stage" = 4 ] && [ "$paused" = 0 ];then report active;else report starting;fi
+}
+run() {
+ trap 'pause stopped; exit 0' INT TERM
+ # A recorded PPE kernel panic must not re-arm on the next boot.
+ for f in /sys/fs/pstore/console-ramoops-* /sys/fs/pstore/dmesg-ramoops-*;do
+  [ -s "$f" ] || continue
+  if grep -Eq 'Kernel panic|Oops:|BUG:|Unable to handle kernel' "$f" &&
+     grep -Eq 'qdeliver\+|qpoll_rx\+|q10_ppe_defer\+|q10_lan_egress\+|Q10 PPE: LAN downlink' "$f";then latch=crash;break;fi
+ done
+ while :;do tick;sleep 3;done
+}
+case "${1:-}" in
+ daemon) run;;
+ *) printf '%s\n' '{"ok":false,"reason":"flow"}';;
+esac

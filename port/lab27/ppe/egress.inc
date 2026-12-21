@@ -1,0 +1,55 @@
+int q10_lan_egress(struct sk_buff *skb, struct net_device *net);
+int q10_lan_egress(struct sk_buff *skb, struct net_device *net)
+{
+	const struct dmad_rx_descinfo4 *tag;
+	struct sk_buff *probe;
+	struct foe_entry *entry;
+	int path;
+	if (!smp_load_acquire(&qactive) || !skb || net != READ_ONCE(dst_port[1]) ||
+	    skb->dev != net || !q10_med_ready()) return 1;
+	tag = q19_get(skb);
+	if (!tag) return 1;
+	atomic64_inc(&q19_seen);
+	entry = &ppe1_foe_base[tag->foe_entry_num];
+	if (tag->CRSN == HIT_BIND_KEEPALIVE_DUP_OLD_HDR ||
+	    tag->CRSN == HIT_BIND_KEEPALIVE_MC_NEW_HDR)
+		return entry->bfib1.state == BIND ? 0 : 1;
+	if (tag->CRSN != HIT_UNBIND_RATE_REACH || qpaused()) return 1;
+	atomic64_inc(&qrate);
+	if (skb_is_gso(skb) || skb->len > net->mtu + ETH_HLEN) {
+		atomic64_inc(&q19_large);
+		return 1;
+	}
+	/* Run the SDK parser on a private linear copy. No changes to the
+	 * original skb or its owner, including on failure or retransmission. */
+	probe = skb_copy_expand(skb, NET_SKB_PAD + 2, 16, GFP_ATOMIC);
+	if (!probe) { atomic64_inc(&q19_nomem); return 1; }
+	memcpy(probe->head, tag, FOE_INFO_LEN);
+	path = qpeer(net, probe);
+	if (!path) { atomic64_inc(&qpeer_fail); goto done; }
+	atomic64_inc(&qpath_tag[path]);
+	atomic64_inc(&qtx);
+	if (!qflow(probe, &entry->ipv4_hnapt, false)) {
+		atomic64_inc(&qctmiss);
+		goto done;
+	}
+	atomic64_inc(&qeligible);
+	spin_lock_bh(&qbind_lock);
+	if (entry->bfib1.state == UNBIND && entry->bfib1.pkt_type == IPV4_HNAPT &&
+	    READ_ONCE(qactive) && !qpaused() && net == READ_ONCE(dst_port[1]) &&
+	    qflow(probe, &entry->ipv4_hnapt, false)) {
+		atomic64_inc(&qattempt);
+		ppe_tx_rndis_handler(probe);
+		dma_wmb();
+		if (entry->bfib1.state == BIND) {
+			atomic64_inc(&qpath_bind[path]);
+			atomic_inc(&q19_window);
+			if (atomic64_inc_return(&qbind) == 1)
+				pr_info("Q10 PPE: first LAN IPv4 BIND\n");
+		} else atomic64_inc(&qreject);
+	} else atomic64_inc(&qstatefail);
+	spin_unlock_bh(&qbind_lock);
+done:
+	consume_skb(probe);
+	return 1;
+}

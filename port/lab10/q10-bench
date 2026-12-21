@@ -1,0 +1,48 @@
+#!/bin/sh
+# Boot service owns the first run. LuCI reads status without starting work.
+umask 077
+mkdir -p /tmp/q10
+cd /tmp/q10 || exit 1
+if [ "$1" = auto ];then
+ sleep 60
+fi
+exec 8>coremark.lock
+if ! flock -n 8;then echo '{"state":"running"}';exit 0;fi
+publish() {
+ printf '%s\n' "$1" >coremark.tmp && mv coremark.tmp coremark.json
+}
+test_seed() {
+ seed=$1
+ out=coremark-$seed.log
+ iterations=0
+ for pass in 1 2;do
+  timeout -k 3 120 nice -n 10 /usr/bin/coremark "$seed" "$seed" 0x66 "$iterations" 7 1 2000 >"$out" 2>&1 || return 1
+  grep -qx 'Parallel PThreads : 4' "$out" || return 1
+  [ "$(grep -c '^\[[0-3]\]crcfinal ' "$out")" = 4 ] || return 1
+  if grep -q '^Correct operation validated' "$out" && awk '/^Total time / && $NF+0>=10 {ok=1} END{exit !ok}' "$out";then return 0;fi
+  # An automatic estimate under load can yield too short a run. Retry
+  # only this duration failure, with an adjusted per-thread count.
+  grep -q '^ERROR! Must execute for at least 10 secs' "$out" || return 1
+  iterations=$(awk '/^Iterations\/Sec / && $NF>0 {printf "%d", (15*$NF/4)+1}' "$out")
+  [ -n "$iterations" ] || return 1
+ done
+ return 1
+}
+run() {
+ publish '{"state":"failed"}' || return 1
+ test_seed 0 && test_seed 0x3415 || return 1
+ score=$(awk '/^CoreMark 1.0 : / && $4 ~ /^[0-9]+[.][0-9]+$/ && $4+0>0 && $NF=="4:PThreads" {print $4}' coremark-0.log)
+ [ -n "$score" ] || return 1
+ publish "{\"state\":\"done\",\"threads\":4,\"score\":$score}"
+}
+case "$1" in
+ auto)
+  [ ! -s coremark.json ] || exit 0
+  run || logger -t q10-bench 'CoreMark automatic run failed; see /tmp/q10/coremark-*.log';;
+ bench)
+  if [ -s coremark.json ];then cat coremark.json;else echo '{"state":"pending"}';fi;;
+ bench_run)
+  (run) </dev/null >/dev/null 2>&1 &
+  echo '{"state":"running"}';;
+ *) exit 1;;
+esac

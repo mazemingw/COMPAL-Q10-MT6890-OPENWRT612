@@ -1,0 +1,23 @@
+#!/bin/sh
+umask 077
+mkdir -p /tmp/q10
+cd /tmp/q10 || exit 1
+exec 8>coremark.lock
+if ! flock -n 8;then echo '{"state":"running"}';exit 0;fi
+case "$1" in
+ bench)
+  if [ -s coremark.json ];then cat coremark.json;else echo '{"state":"idle"}';fi;;
+ bench_run)
+  (
+   echo '{"state":"failed"}' >coremark.json
+   for seed in 0 0x3415;do
+    out=coremark-$seed.log
+    timeout -k 3 100 nice -n 10 /usr/bin/coremark "$seed" "$seed" 0x66 0 7 1 2000 >"$out" 2>&1 || exit 1
+    grep -q '^Correct operation validated' "$out" || exit 1
+    awk '/^Total time / && $NF+0>=10 {ok=1} END{exit !ok}' "$out" || exit 1
+   done
+   awk '/^CoreMark 1.0 : / && $4+0>0 {printf "{\042state\042:\042done\042,\042score\042:%.2f}\n",$4;ok=1}END{exit !ok}' coremark-0.log >coremark.tmp && mv coremark.tmp coremark.json
+  ) </dev/null >/dev/null 2>&1 &
+  echo '{"state":"running"}';;
+ *) exit 1;;
+esac

@@ -1,0 +1,87 @@
+#!/bin/sh
+umask 077
+export Q10_MIPC_TIMEOUT=5
+mkdir -p /tmp/q10 /var/lock
+last=unknown
+candidate=
+attempt=0
+ticks=0
+enabled(){
+ [ "$(uci -q get network.cellular.disabled)" != 1 ] && [ "$(uci -q get network.cellular.auto)" != 0 ]
+}
+sample(){
+ [ "$(cut -c5 /sys/kernel/ccci/boot 2>/dev/null)" = 4 ] || return 1
+ [ -x /tmp/q10-cell/root/usr/bin/mipc_wan_cli ] || return 1
+ p=$(q10-cell-cli --at_cmd 'AT+CPIN?' 2>/dev/null)
+ case "$p" in
+  *'CPIN: READY'*) ;;
+  *'not inserted'*|*'NOT INSERTED'*|*'CME ERROR: 10'|*'CME ERROR: 10'"$(printf '\r')"*) echo absent;return;;
+  *'CPIN: SIM PIN'*|*'CPIN: SIM PUK'*) echo locked;return;;
+  *) s=$(q10-cell-cli --sim_get_state 2>/dev/null)
+     case "$s" in
+      *STATE_EMPTY*|*STATE_OFFEMPTY*|*ABSENT*|*NOT_INSERTED*|*NO_SIM*|*REMOVED*|*NOT_PRESENT*) echo absent;return;;
+      *SIM_STATE_ACTIVE*|*SIM_STATE_READY*) ;;
+      *) return 1;;
+     esac;;
+ esac
+ imsi=$(q10-cell-cli --at_cmd AT+CIMI 2>/dev/null | grep -oE '[0-9]{14,15}' | head -n1)
+ if [ -n "$imsi" ];then
+  printf %s "$imsi" | sha256sum | cut -d' ' -f1
+  return
+ fi
+ id=$(q10-cell-cli --at_cmd AT+ICCID 2>/dev/null |grep -oE '[0-9]{18,22}'|head -n1)
+ [ -n "$id" ] || return 1
+ printf 'iccid:%s' "$id"|sha256sum|cut -d' ' -f1|sed 's/^/fallback-/'
+}
+reconnect(){
+ (
+  exec 9>/var/lock/q10-control-redial.lock
+  flock -n 9 || exit 1
+  calls=$(q10-cell-cli --get_call_status 2>/dev/null|tr -d '[:space:]')
+  case "$calls" in *result:0,count:0*|*'"count":0'*) ;; *) exit 1;;esac
+  enabled || exit 1
+  echo sim_reconnecting >/tmp/q10/state
+  ifdown cellular6
+  ifdown cellular
+  sleep 3
+  rm -f /tmp/q10/data-call.json /tmp/q10/radio.json /tmp/q10/phone.json
+  enabled && ifup cellular && ifup cellular6
+  logger -t q10 'SIM ready, cellular reconnect requested'
+ )
+}
+while sleep 5;do
+ next=$(sample) || { candidate=;continue; }
+ [ -n "$next" ] || continue
+ if [ "$candidate" != "$next" ];then candidate=$next;continue;fi
+ if [ "$last" != "$next" ];then
+  case "$last:$next" in
+   unknown:absent|unknown:locked) ;;
+   unknown:*) last=$next;ticks=30;continue;;
+   fallback-*:absent|fallback-*:locked|absent:*|locked:*) ;;
+   fallback-*:fallback-*) ;;
+   fallback-*:*) last=$next;continue;;
+   *:fallback-*) continue;;
+  esac
+  rm -f /tmp/q10/radio.json /tmp/q10/phone.json
+  case "$next" in
+   absent|locked)
+    if enabled;then ifdown cellular6; ifdown cellular;fi
+    echo "sim_$next" >/tmp/q10/state
+    logger -t q10 "SIM $next"
+    last=$next;attempt=0;ticks=0;continue;;
+  esac
+  if ! enabled;then last=$next;ticks=0;continue;fi
+  reconnect || continue
+  last=$next;attempt=1;ticks=15
+ elif [ "$ticks" -gt 0 ];then
+  ticks=$((ticks-1))
+  [ "$ticks" = 0 ] || continue
+  enabled || continue
+  x=$(ifstatus cellular 2>/dev/null)
+  if [ "$(jsonfilter -s "$x" -e '@.up')" = true ];then continue;fi
+  if [ "$attempt" -ge 3 ];then echo sim_retry_failed >/tmp/q10/state;logger -t q10 'SIM reconnect failed, check registration/APN';continue;fi
+  if [ "$(jsonfilter -s "$x" -e '@.pending')" = true ] && [ "$attempt" -eq 1 ];then attempt=2;ticks=18;continue;fi
+  reconnect && attempt=$((attempt+1))
+  ticks=18
+ fi
+done

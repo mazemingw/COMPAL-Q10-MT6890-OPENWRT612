@@ -1,0 +1,39 @@
+#!/bin/sh
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sys /sys
+mount -t devtmpfs dev /dev
+(
+set -ex
+D=/sys/devices/system/cpu/cpufreq/policy0
+M=/sys/module/lab18_sim/parameters
+if insmod /q10_dvfs.ko;then exit 1;fi
+if insmod /lab18_sim.ko ceiling=16;then exit 1;fi
+if insmod /lab18_sim.ko stall=1;then exit 1;fi
+test ! -e "$D"
+insmod /lab18_sim.ko ceiling=15
+test "$(cat "$D/scaling_governor")" = schedutil
+test "$(cat "$D/scaling_driver")" = q10-mcupm
+test "$(wc -w <"$D/scaling_available_frequencies")" -eq 16
+test "$(cat "$D/affected_cpus")" = "0 1 2 3"
+echo performance >"$D/scaling_governor"
+sleep 1
+test "$(cat "$D/scaling_cur_freq")" -eq 2000000
+echo 61000 >"$M/stub_temp"
+sleep 1
+test "$(cat "$D/scaling_cur_freq")" -eq 1500000
+echo 68000 >"$M/stub_temp"
+sleep 1
+test "$(cat "$D/scaling_cur_freq")" -eq 1060000
+echo 49000 >"$M/stub_temp"
+sleep 1
+test "$(cat "$D/scaling_cur_freq")" -eq 2000000
+cat "$M/confirmed"
+echo 1 >"$M/stall"
+echo 1060000 >"$D/scaling_max_freq"
+sleep 1
+test "$(cat "$M/error")" -ne 0
+test "$(cat "$M/ready")" = N
+echo DVFS_POLICY_OK
+)
+poweroff -f

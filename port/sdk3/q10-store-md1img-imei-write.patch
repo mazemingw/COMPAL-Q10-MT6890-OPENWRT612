@@ -1,0 +1,46 @@
+可选 · 允许在 Linux 内直接擦写 md1img_a 第 5 块（IMEI 写权限补丁）
+
+用途：让 LuCI「IMEI / 工厂调试」的“打补丁/回滚”按钮能在 6.12 内核内直接写
+modem 固件（md1img_a block5），而无需 SP Flash Tool。
+
+⚠️ 危险：此补丁放行对 modem 固件（md1img_a）一个 256 KiB 擦除块的写入。
+   仅在自有设备、且已理解风险时使用。误写 modem 固件可能导致基带无法启动。
+   更安全的替代方案：用 SP Flash Tool 单独 Download Only 刷入 blk_patched.bin。
+
+应用方法（在 nandx 源码目录内）：
+  cd ci/nandx        # 或 build/<阶段>/nandx
+  patch -p1 < ../../../port/sdk3/q10-store-md1img-imei-write.patch
+
+随后重编 q10_nandx_repartition1.ko 并刷入。
+
+--- a/include/internal/q10_store_core.h
++++ b/include/internal/q10_store_core.h
+@@ -1,9 +1,16 @@
+ /* SPDX-License-Identifier: GPL-2.0-only */
+ /* Fixed Q10 physical user_data range, excluding PMT and both global BBTs. */
+ #define Q10_STORE_START 0x22080000ULL
+ #define Q10_STORE_END   0x3fe80000ULL
+ #define Q10_STORE_PAGE 4096U
+ #define Q10_STORE_BLOCK 262144U
++/* Optional IMEI write-permission unlock carve-out (DANGER: modem firmware).
++ * md1img_a offset 0x0d300000 + block5 0x140000 = 0x0d440000, one 256 KiB
++ * erase block. Enables the factory AT+EGMR patch from Linux for your own
++ * device only. Prefer SP Flash Tool (Download Only md1img_a) instead. */
++#define Q10_IMEI_START 0x0d440000ULL
++#define Q10_IMEI_END   0x0d480000ULL
+ enum q10_store_operation { Q10_STORE_NONE, Q10_STORE_PROGRAM, Q10_STORE_ERASE };
+ struct q10_store_context {
+   int armed;
+@@ -14,9 +21,14 @@
+ static inline int q10_store_range(unsigned long long offset,
+   unsigned long long length,unsigned int alignment)
+ {
+-  return length && alignment && offset>=Q10_STORE_START && offset<Q10_STORE_END &&
+-   length<=Q10_STORE_END-offset && !(offset%alignment) && !(length%alignment);
++  unsigned long long end;
++  if(!length || !alignment || (offset%alignment) || (length%alignment)) return 0;
++  end=offset+length;
++  if(offset>=Q10_STORE_START && end<=Q10_STORE_END) return 1;
++  if(offset>=Q10_IMEI_START && end<=Q10_IMEI_END) return 1;
++  return 0;
+ }

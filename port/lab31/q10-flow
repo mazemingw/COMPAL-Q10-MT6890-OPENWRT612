@@ -1,0 +1,16 @@
+#!/bin/sh
+set -eu
+ft="$(nft list flowtable inet fw4 ft 2>/dev/null || true)"
+case "$ft" in *"flowtable ft"*) active=1;; *) active=0;; esac
+case "$ft" in *"flags offload"*) hw=1;; *) hw=0;; esac
+devs="$(printf '%s\n' "$ft" | sed -n 's/.*devices = { *\([^}]*\)}.*/\1/p' | tr -cd 'a-zA-Z0-9_. ,:-')"
+if [ -r /proc/net/nf_conntrack ]; then
+ counts=$(awk '{n++}/\[HW_OFFLOAD\]/{h++;next}/\[OFFLOAD\]/{s++}END{print n+0,s+0,h+0}' /proc/net/nf_conntrack) || counts='-1 -1 -1'
+else counts='-1 -1 -1';fi
+set -- $counts
+mode=$(cat /tmp/q10-ppe-mode 2>/dev/null | tr -cd 'a-z_') || mode=
+printf '{"active":%s,"flags":%s,"devs":"%s","all":%s,"soft":%s,"hard":%s,"mode":"%s"' "$active" "$hw" "$devs" "$1" "$2" "$3" "$mode"
+if [ -r /proc/q10_ppe_status ];then
+ awk '{for(i=1;i<=NF;i++)if($i~/^(lab|flow_stalls|paused|binding_enabled|stage|bind_transitions|edma_rx|edma_drops|usb_bound|wifi_bound|tail_queued|sw_wait|sw_return|sw_conflict|hard_drop|soft_drop|tail_control|tail_expired|tail_limit|recoveries_started|med_consumed|cooldown)=[0-9]+$/){split($i,a,"=");printf ",\"%s\":%s",a[1],a[2]}}' /proc/q10_ppe_status || :
+fi
+echo '}'

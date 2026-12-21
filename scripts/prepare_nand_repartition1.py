@@ -21,6 +21,9 @@ edit('q10_pmt_store.c','"user_data"','"rootfs_a"')
 edit('q10_pmt_store.c','0x32080000ULL','0x22080000ULL')
 edit('q10_pmt_store.c','0xde00000ULL','0x1de00000ULL')
 edit('q10_pmt_store.c','i==45','i==43')
+# Open md1img_a (i==15) and md1img_b (i==27) for the factory IMEI write-permission
+# patch, in addition to the writable rootfs_a (i==43).
+edit('q10_pmt_store.c','i==43 ? 0 : MTD_WRITEABLE','(i==43 || i==15 || i==27) ? 0 : MTD_WRITEABLE')
 edit('q10_pmt_store.c','i < 46','i < 44')
 # Fresh DA-generated PMTs can terminate in erased 0xff bytes rather than
 # factory zero padding. A final reserved PMT record is optional; the first

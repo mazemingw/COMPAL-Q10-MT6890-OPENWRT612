@@ -14,7 +14,29 @@ sealed class Firmware {
 #else
     public bool DualLab=>false;
 #endif
-#if P20_LAB25
+#if P20_LAB36
+    public const string Edition="Lab36";
+#elif P20_LAB35
+    public const string Edition="Lab35";
+#elif P20_LAB34
+    public const string Edition="Lab34";
+#elif P20_LAB33
+    public const string Edition="Lab33";
+#elif P20_LAB32
+    public const string Edition="Lab32";
+#elif P20_LAB31
+    public const string Edition="Lab31";
+#elif P20_LAB30
+    public const string Edition="Lab30";
+#elif P20_LAB29
+    public const string Edition="Lab29";
+#elif P20_LAB28
+    public const string Edition="Lab28";
+#elif P20_LAB27
+    public const string Edition="Lab27";
+#elif P20_LAB26
+    public const string Edition="Lab26";
+#elif P20_LAB25
     public const string Edition="Lab25";
 #elif P20_LAB24
     public const string Edition="Lab24";
@@ -53,10 +75,16 @@ sealed class Firmware {
 #else
     public const string Edition="";
 #endif
+    public static bool HasDirectPower=>Edition=="Lab32" || Edition=="Lab33" || Edition=="Lab34" || Edition=="Lab35" || Edition=="Lab36";
+    public bool P16Power=>Internal && Boot=="boot-p16.img";
+    public string Variant=>Edition+(P16Power?(HasDirectPower?"_DirectPower":"_P16Power"):"");
     public bool Development=>Internal && Edition.Length>0;
-    public string Name=>Development?"P20-"+Edition:DualLab?"P20 "+LabName+" A+B":Lab6?"P20 PPE Lab6":"PRODUCT"+Id;
+    public string Name=>Development?"P20-"+(HasDirectPower?Edition+(P16Power?" 直供电版":" 普通版"):Variant):DualLab?"P20 "+LabName+" A+B":Lab6?"P20 PPE Lab6":"PRODUCT"+Id;
     public bool Internal=>Folder==null;
-    public override string ToString()=>Name+(Internal?"   ·   内置":"   ·   本地");
+    public string ProfileNote=>!Development||!HasDirectPower?"":(P16Power?
+        "直供电版仅供无电池单板等特殊需求使用。有电池请选普通版。采用 P16 供电策略，仅支持 USB 从机，不支持 OTG 反向供电或无电池主动请求 9 V。":
+        "普通版适用于有电池的 Q10，支持 USB 自动主从切换。")+"默认开启 5 GHz，关闭 2.4 GHz。";
+    public override string ToString()=>Development&&HasDirectPower?(P16Power?"直供电版 · 特殊需求":"普通版 · 有电池推荐"):Name+(Internal?"   ·   内置":"   ·   本地");
     Firmware(string id,string folder,string boot,string root,string bh,string rh) {
         Id=id;Folder=folder;Boot=boot;Root=root;BootHash=bh;RootHash=rh;
     }
@@ -73,6 +101,9 @@ sealed class Firmware {
     };
     public static IEnumerable<Firmware> Choices(){
         yield return Latest;
+#if P20_LAB36 || P20_LAB35 || P20_LAB34 || P20_LAB33 || P20_LAB32 || P20_LAB31
+        yield return new Firmware("20",null,"boot-p16.img",null,Data.Files["Assets/boot-p16.img"],Latest.RootHash);
+#endif
         foreach(var f in Local){
             foreach(var parent in new[]{@"C:\",Package.Downloads,AppDomain.CurrentDomain.BaseDirectory,Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Versions")}){
                 string dir=Path.Combine(parent,f.Folder);

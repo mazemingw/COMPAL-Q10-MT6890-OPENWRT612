@@ -1,0 +1,29 @@
+#!/bin/sh
+# Only bridge the dedicated host boot. Never claim another bridge's device.
+[ -f /tmp/q10/host-boot ] || exit 0
+if [ "$1" = watch ];then
+ while :;do
+  /usr/sbin/q10-host-lan
+  sleep 5
+ done
+fi
+[ -d /sys/class/net/br-lan/bridge ] || exit 0
+mkdir -p /var/lock
+exec 9>/var/lock/q10-host-lan.lock
+flock -n 9 || exit 0
+for d in /sys/class/net/*;do
+ [ -L "$d/device/driver" ] && [ ! -d "$d/wireless" ] || continue
+ case "$(readlink -f "$d/device")" in */usb[0-9]*/*) ;; *) continue;; esac
+ driver=$(basename "$(readlink "$d/device/driver")")
+ case "$driver" in r8152|r8153_ecm|asix|ax88179_178a|dm9601|cdc_ether|cdc_ncm|rtl8150|pegasus|lan78xx|cdc_eem|sr9700|CoreChips|sr9800|smsc75xx|smsc95xx|'MOSCHIP usb-ethernet driver'|mcs7830|ch9200|aqc111) ;; *) continue;; esac
+ name=$(basename "$d")
+ case "$name" in ''|*[!a-zA-Z0-9_.-]*) continue;; esac
+ [ ! -L "$d/master" ] || continue
+ ip link set dev "$name" up || continue
+ ubus -t 2 call network.interface.lan add_device "{\"name\":\"$name\"}" >/dev/null 2>&1 || :
+ if [ ! -L "$d/master" ];then
+  ip link set dev "$name" master br-lan || continue
+ fi
+ [ -d "/sys/class/net/br-lan/brif/$name" ] && logger -t q10 "USB LAN attached: $name ($driver)"
+done
+exit 0
