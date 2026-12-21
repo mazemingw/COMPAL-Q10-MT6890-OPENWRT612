@@ -12,7 +12,14 @@ Lab36 的内核和根文件系统脚本依赖本地 Lab28 构建树、历史固�
 
 如果你手上只有一台电脑，也可以跑完默认构建。它会生成 ARM64 内核、Q10 设备树、内核模块和 OpenWrt 文件覆盖包。**这些文件不能直接交给刷机工具。** 完整固件还需要匹配的根文件系统、厂商固件和签名材料。
 
-## 先跑一次构建
+| 目标 | 从这里开始 |
+| --- | --- |
+| 测试 Lab36 的概览、USB 和流量统计 | [Lab36 变化、验证范围与复测步骤](docs/LAB36.md) |
+| 在干净的 Linux 环境编译 | [Lab25 构建说明](docs/BUILD.md) |
+| 下载历史打包器并核对文件 | [归档清单与恢复方法](docs/Q10PACK.md) |
+| 查看项目分工和提交记录 | [贡献者](CONTRIBUTORS.md) |
+
+## 从干净环境构建 Lab25
 
 有仓库访问权限的同学可以直接打开 [GitHub Actions](https://github.com/mazemingw/COMPAL-Q10-MT6890-OPENWRT612/actions/workflows/build.yml)，选择 **Run workflow**。任务成功后，在运行页面底部下载 `q10-p20-lab25-linux-6.12.118`。
 
@@ -41,10 +48,10 @@ Lab24 上有人遇到插入 RTL8156 后概览停在加载页，重启后 CPU 调
 | 想了解的内容 | 入口 |
 | --- | --- |
 | 内核补丁、配置和设备树 | [内核改动](ci/linux.patch) · [新增驱动](ci/linux) · [配置](ci/config) · [DTS](ci/q10.dts) |
-| 充电、OTG 和 USB 角色切换 | [RT9467 和 Type-C](port/lab25) · [USB 3 问题定位](USB3-ROOT-CAUSE.md) |
+| 充电、OTG 和 USB 角色切换 | [Lab36 供电驱动](port/lab36/q10_power.c) · [USB 切换服务](port/lab36/q10-role) · [USB 3 问题定位](USB3-ROOT-CAUSE.md) |
 | CPU 调频和跑分 | [调频驱动](port/lab18/q10_dvfs.c) · [启动校验](port/lab25/q10-dvfs) · [CoreMark](port/lab25/q10-bench) |
 | 基带、PPE 和 Wi-Fi | [CCCI](ci/linux/drivers/misc/mediatek) · [PPE](ci/linux/drivers/net/q10ppe) · [NXP](ci/nxp-mwifiex) |
-| LuCI 页面和后台服务 | [覆盖包](ci/lab25/overlay) · [Lab25 文件映射](ci/lab25/overlay.json) |
+| LuCI 页面和后台服务 | [Lab36 概览](port/lab36/index.js) · [采样脚本](port/lab36/q10-summary) · [Lab25 文件映射](ci/lab25/overlay.json) |
 | NAND 和 Windows 打包 | [44 分区布局](layouts/compal-cat-q10-nand-v1.json) · [Q10Pack](tools/Q10Pack) |
 
 ## 如果准备上机
