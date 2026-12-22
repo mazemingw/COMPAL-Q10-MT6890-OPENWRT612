@@ -1,0 +1,12 @@
+.main>.main-left>.nav>.slide>a.menu[data-title="5G模组"]::before,
+a[data-title="5G模组"]>.menu-icon {
+ content:"";
+ display:inline-block;
+ width:1.2rem;
+ height:1.2rem;
+ vertical-align:-0.16em;
+ background:currentColor;
+ -webkit-mask:var(--q10-bars) center/contain no-repeat;
+ mask:var(--q10-bars) center/contain no-repeat;
+ --q10-bars:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M3 20v-3M9 20v-8M15 20V8M21 20V3' fill='none' stroke='black' stroke-width='3.2' stroke-linecap='round'/%3E%3C/svg%3E");
+}

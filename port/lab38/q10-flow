@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+ft="$(nft list flowtable inet fw4 ft 2>/dev/null || true)"
+case "$ft" in *"flowtable ft"*) active=1;; *) active=0;; esac
+case "$ft" in *"flags offload"*) hw=1;; *) hw=0;; esac
+devs="$(printf '%s\n' "$ft" | sed -n 's/.*devices = { *\([^}]*\)}.*/\1/p' | tr -cd 'a-zA-Z0-9_. ,:-')"
+if [ -r /proc/net/nf_conntrack ]; then
+ counts=$(awk '{n++}/\[HW_OFFLOAD\]/{h++;next}/\[OFFLOAD\]/{s++}END{print n+0,s+0,h+0}' /proc/net/nf_conntrack) || counts='-1 -1 -1'
+else counts='-1 -1 -1';fi
+set -- $counts
+printf '{"active":%s,"flags":%s,"devs":"%s","all":%s,"soft":%s,"hard":%s}\n' "$active" "$hw" "$devs" "$1" "$2" "$3"

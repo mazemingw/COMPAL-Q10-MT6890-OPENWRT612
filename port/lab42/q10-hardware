@@ -1,0 +1,12 @@
+#!/bin/sh /etc/rc.common
+START=15
+boot() {
+ /usr/sbin/q10-wifi-driver-up >>/tmp/q10-hardware.log 2>&1 || logger -t q10 'WiFi driver setup failed'
+ iw reg reload 2>/dev/null; iw reg set CN
+ insmod /lib/q10/q10_cpu_clock.ko 2>/dev/null || true
+ insmod /lib/q10/q10_rate.ko 2>/dev/null || logger -t q10 'CPU rate unavailable'
+ [ ! -f /lib/q10/q10_lvts.ko ] || insmod /lib/q10/q10_lvts.ko 2>/dev/null || logger -t q10 'CPU thermal sensor probe failed'
+ [ -e /sys/bus/i2c/devices/4-005b/q10_power/port ] || logger -t q10 'Built-in RT9467 unavailable'
+ /usr/sbin/q10-usb-up >>/tmp/q10-hardware.log 2>&1 || logger -t q10 'USB setup failed'
+}
+start() { boot; }

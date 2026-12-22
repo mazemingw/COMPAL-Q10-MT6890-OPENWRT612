@@ -14,7 +14,27 @@ sealed class Firmware {
 #else
     public bool DualLab=>false;
 #endif
-#if P20_LAB36
+#if P20_LAB45
+    public const string Edition="Lab45";
+#elif P20_LAB44
+    public const string Edition="Lab44";
+#elif P20_LAB43
+    public const string Edition="Lab43";
+#elif P20_LAB42P
+    public const string Edition="Lab42P";
+#elif P20_LAB42
+    public const string Edition="Lab42";
+#elif P20_LAB41
+    public const string Edition="Lab41";
+#elif P20_LAB40
+    public const string Edition="Lab40";
+#elif P20_LAB39
+    public const string Edition="Lab39";
+#elif P20_LAB38
+    public const string Edition="Lab38";
+#elif P20_LAB37
+    public const string Edition="Lab37";
+#elif P20_LAB36
     public const string Edition="Lab36";
 #elif P20_LAB35
     public const string Edition="Lab35";
@@ -75,7 +95,7 @@ sealed class Firmware {
 #else
     public const string Edition="";
 #endif
-    public static bool HasDirectPower=>Edition=="Lab32" || Edition=="Lab33" || Edition=="Lab34" || Edition=="Lab35" || Edition=="Lab36";
+    public static bool HasDirectPower=>Edition=="Lab32" || Edition=="Lab33" || Edition=="Lab34" || Edition=="Lab35" || Edition=="Lab36" || Edition=="Lab37" || Edition=="Lab38" || Edition=="Lab39" || Edition=="Lab40" || Edition=="Lab41" || Edition=="Lab42" || Edition=="Lab42P" || Edition=="Lab43" || Edition=="Lab44" || Edition=="Lab45";
     public bool P16Power=>Internal && Boot=="boot-p16.img";
     public string Variant=>Edition+(P16Power?(HasDirectPower?"_DirectPower":"_P16Power"):"");
     public bool Development=>Internal && Edition.Length>0;
@@ -101,7 +121,7 @@ sealed class Firmware {
     };
     public static IEnumerable<Firmware> Choices(){
         yield return Latest;
-#if P20_LAB36 || P20_LAB35 || P20_LAB34 || P20_LAB33 || P20_LAB32 || P20_LAB31
+#if P20_LAB45 || P20_LAB44 || P20_LAB43 || P20_LAB42P || P20_LAB42 || P20_LAB41 || P20_LAB40 || P20_LAB39 || P20_LAB38 || P20_LAB37 || P20_LAB36 || P20_LAB35 || P20_LAB34 || P20_LAB33 || P20_LAB32 || P20_LAB31
         yield return new Firmware("20",null,"boot-p16.img",null,Data.Files["Assets/boot-p16.img"],Latest.RootHash);
 #endif
         foreach(var f in Local){

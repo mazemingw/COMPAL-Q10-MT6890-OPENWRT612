@@ -3,10 +3,10 @@
 # 子命令: status | write | apply | rollback
 # - status: 只读，读 IMEI + 补丁字节 + 块5 md5 + 写闸状态，绝不写。
 # - write:  通过 modem AT 写 IMEI（AT+EGMR），仅在 modem 已解锁后有效。
-# - apply/rollback: 需要内核放行 md1img_a 写闸（见 port/sdk3/q10-store-md1img-imei-write.patch）。
+# - apply/rollback: 需要内核放行 md1img 写闸。md1img_a 与 md1img_b 两个槽都处理，
+#   避免基带实际加载的是另一个槽时打了补丁却不生效。
 . /usr/share/libubox/jshn.sh
 
-MTD=/dev/mtd15          # md1img_a（新旧 46/44 布局均为 index 15，offset 0xD300000）
 BLK_IDX=5
 BLK_OFF=0x140000        # 第 5 块字节偏移
 SIZE=262144
@@ -15,25 +15,58 @@ PATCHED_MD5=0b50b8ec84b01a7c2de813797f448e33
 ORIG_MD5=c7f77e649c157a27c7e3406e7ee1b0b5
 BAK=/root/imei_patch_bak
 PATCH_BIN=/usr/share/q10/blk_patched.bin
+HELPER=/usr/sbin/q10-imei-blk
 
-blk_md5() { dd if=$MTD bs=256k skip=$BLK_IDX count=1 2>/dev/null | md5sum | cut -d' ' -f1; }
-byte_at() { dd if=$MTD bs=1 skip=$1 count=2 2>/dev/null | hexdump -v -e '1/1 "%02x"'; }
+slot_dev() {   # $1 = md1img_a | md1img_b ; 输出 /dev/mtdN
+  for f in /sys/class/mtd/mtd*/name; do
+    [ "$(cat "$f" 2>/dev/null)" = "$1" ] || continue
+    printf '/dev/%s\n' "$(basename "${f%/name}")"
+    return 0
+  done
+  return 1
+}
+
+blk_md5() { dd if="$1" bs=256k skip=$BLK_IDX count=1 2>/dev/null | md5sum | cut -d' ' -f1; }
+byte_at() { dd if="$1" bs=1 skip="$2" count=2 2>/dev/null | hexdump -v -e '1/1 "%02x"'; }
 at() { q10-cell-cli --at_cmd "$1" 2>&1; }
-mtd_rw() { dd if=/dev/zero of=/dev/mtd15 bs=1 count=0 2>/dev/null; }
+mtd_rw() { dd if=/dev/zero of="$1" bs=1 count=0 2>/dev/null; }
 
 err() { json_init; json_add_string error "$1"; json_dump; }
 
+slot_state() {  # $1 = 设备
+  cur=$(blk_md5 "$1"); m1=$(byte_at "$1" $((0x15efac)))
+  if [ "$cur" = "$PATCHED_MD5" ] && [ "$m1" = "01d2" ]; then echo patched
+  elif [ "$cur" = "$ORIG_MD5" ] && [ "$m1" = "8010" ]; then echo original
+  else echo abnormal; fi
+}
+
+bak5() {   # $1 = 槽名 -> 该槽原始块 5 的备份路径
+  case "$1" in
+    md1img_a) echo "$BAK/blk5_orig.bin" ;;
+    md1img_b) echo "$BAK/blk5_orig_b.bin" ;;
+  esac
+}
+
 case "$1" in
 status)
-  m1=$(byte_at $((0x15efac))); m2=$(byte_at $((0x1603bc))); cur=$(blk_md5)
+  A=$(slot_dev md1img_a); B=$(slot_dev md1img_b)
+  [ -n "$A" ] && [ -n "$B" ] || { err '找不到 md1img_a / md1img_b 分区'; exit 0; }
+  a1=$(byte_at "$A" $((0x15efac))); a2=$(byte_at "$A" $((0x1603bc))); am=$(blk_md5 "$A")
+  b1=$(byte_at "$B" $((0x15efac))); b2=$(byte_at "$B" $((0x1603bc))); bm=$(blk_md5 "$B")
+  as=$(slot_state "$A"); bs=$(slot_state "$B")
+  if [ "$as" = patched ] && [ "$bs" = patched ]; then st=patched
+  elif [ "$as" = original ] && [ "$bs" = original ]; then st=original
+  elif [ "$as" = patched ] || [ "$bs" = patched ]; then st=partial
+  else st=abnormal; fi
   json_init
   json_add_string imei "$(at 'AT+CGSN' | tr -d '\r\n')"
-  json_add_string off15efac "$m1"; json_add_string off1603bc "$m2"
-  json_add_string block5_md5 "$cur"
-  json_add_boolean mtd_writable "$(mtd_rw && echo 1 || echo 0)"
-  if [ "$cur" = "$PATCHED_MD5" ] && [ "$m1" = "01d2" ]; then json_add_string state patched
-  elif [ "$cur" = "$ORIG_MD5" ] && [ "$m1" = "8010" ]; then json_add_string state original
-  else json_add_string state abnormal; fi
+  json_add_string off15efac "$a1"; json_add_string off1603bc "$a2"
+  json_add_string block5_md5 "$am"
+  json_add_string b_off15efac "$b1"; json_add_string b_off1603bc "$b2"
+  json_add_string b_block5_md5 "$bm"
+  json_add_string state_a "$as"; json_add_string state_b "$bs"
+  json_add_string state "$st"
+  json_add_boolean mtd_writable "$(mtd_rw "$A" && mtd_rw "$B" && echo 1 || echo 0)"
   json_dump ;;
 write)
   read -r input; json_load "$input"; json_get_var imei imei
@@ -44,25 +77,50 @@ write)
   resp=$(at "AT+EGMR=1,7,\"$imei\""); code=$?
   json_init; json_add_int code "$code"; json_add_string response "$resp"; json_dump ;;
 apply)
-  mtd_rw || { err '6.12 内核写闸未放行 md1img_a，无法在 Linux 内写入。请启用 store-policy 扩展，或用 SP Flash Tool 单独 Download Only 刷入 blk_patched.bin 到 md1img_a。'; exit 0; }
+  A=$(slot_dev md1img_a); B=$(slot_dev md1img_b)
+  [ -n "$A" ] && [ -n "$B" ] || { err '找不到 md1img_a / md1img_b 分区'; exit 0; }
+  mtd_rw "$A" && mtd_rw "$B" || { err '6.12 内核写闸未放行 md1img_a/md1img_b，无法在 Linux 内写入。请启用 store-policy 扩展，或用 SP Flash Tool 单独 Download Only 刷入 blk_patched.bin 到 md1img_a。'; exit 0; }
   [ -f "$PATCH_BIN" ] || { err "缺少 $PATCH_BIN"; exit 0; }
   [ "$(wc -c < "$PATCH_BIN")" -eq "$SIZE" ] || { err '补丁块大小不是 256KB'; exit 0; }
-  cur=$(blk_md5)
-  [ "$cur" = "$PATCHED_MD5" ] && { err '已经是补丁状态，无需操作'; exit 0; }
-  [ "$cur" = "$ORIG_MD5" ] || { err "块5 非已知原始状态（$cur），已中止"; exit 0; }
+  need=""
+  for n in md1img_a md1img_b; do
+    d=$(slot_dev $n)
+    cur=$(blk_md5 "$d")
+    case "$cur" in
+      "$PATCHED_MD5") ;;
+      "$ORIG_MD5") need="$need $n" ;;
+      *) err "块5 非已知原始状态（$n $cur），已中止"; exit 0 ;;
+    esac
+  done
+  [ -n "$need" ] || { err 'md1img_a、md1img_b 都已是补丁状态，无需操作'; exit 0; }
   mkdir -p "$BAK"
-  dd if=$MTD bs=256k skip=0 count=1 of="$BAK/blk0_orig.bin" 2>/dev/null
-  dd if=$MTD bs=256k skip=$BLK_IDX count=1 of="$BAK/blk5_orig.bin" 2>/dev/null
-  /usr/sbin/q10-imei-blk "$MTD" "$BLK_OFF" "$PATCH_BIN" || { err '擦写失败，未写入补丁块'; exit 0; }
-  sync
-  [ "$(blk_md5)" = "$PATCHED_MD5" ] || { err '写入校验失败，请回滚'; exit 0; }
-  json_init; json_add_boolean ok true; json_add_string note '已写入，重启生效'; json_dump ;;
+  for n in $need; do
+    d=$(slot_dev $n)
+    b=$(bak5 $n)
+    [ -f "$b" ] || dd if="$d" bs=256k skip=$BLK_IDX count=1 of="$b" 2>/dev/null
+    [ -f "$b" ] || { err "备份失败（$n）"; exit 0; }
+    $HELPER "$d" "$BLK_OFF" "$PATCH_BIN" || { err "擦写失败（$n），未写入补丁块"; exit 0; }
+    sync
+    [ "$(blk_md5 "$d")" = "$PATCHED_MD5" ] || { err "写入校验失败（$n），请回滚"; exit 0; }
+  done
+  json_init; json_add_boolean ok true; json_add_string note '已写入 md1img_a / md1img_b 补丁，重启生效'; json_dump ;;
 rollback)
-  mtd_rw || { err '6.12 内核写闸未放行 md1img_a，无法在 Linux 内写入。'; exit 0; }
-  BIN="$BAK/blk5_orig.bin"
-  [ -f "$BIN" ] || { err "找不到备份 $BIN"; exit 0; }
-  /usr/sbin/q10-imei-blk "$MTD" "$BLK_OFF" "$BIN" || { err '擦写失败，回滚未完成'; exit 0; }
-  sync
+  A=$(slot_dev md1img_a); B=$(slot_dev md1img_b)
+  [ -n "$A" ] && [ -n "$B" ] || { err '找不到 md1img_a / md1img_b 分区'; exit 0; }
+  mtd_rw "$A" && mtd_rw "$B" || { err '6.12 内核写闸未放行 md1img_a/md1img_b，无法在 Linux 内写入。'; exit 0; }
+  did=""
+  for n in md1img_a md1img_b; do
+    d=$(slot_dev $n)
+    cur=$(blk_md5 "$d")
+    [ "$cur" = "$PATCHED_MD5" ] || continue
+    b=$(bak5 $n)
+    [ -f "$b" ] || { err "找不到备份 $b"; exit 0; }
+    $HELPER "$d" "$BLK_OFF" "$b" || { err "擦写失败，回滚未完成（$n）"; exit 0; }
+    sync
+    [ "$(blk_md5 "$d")" = "$ORIG_MD5" ] || { err "回滚校验失败（$n）"; exit 0; }
+    did="$did $n"
+  done
+  [ -n "$did" ] || { err '当前没有已打补丁的槽，无需回滚'; exit 0; }
   json_init; json_add_boolean ok true; json_add_string note '已回滚，重启生效'; json_dump ;;
 *) err '用法: status|write|apply|rollback' ;;
 esac

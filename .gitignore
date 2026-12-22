@@ -27,3 +27,8 @@ port/*.dtb
 *.ubifs
 *.exe
 ROM_*
+
+# Locally supplied firmware components and speed test executables
+/port/product12/blk_patched.bin
+/port/lab*/taierspeedtest
+/port/lab*/q10-taier-meter

@@ -1,0 +1,140 @@
+#!/bin/sh
+. /usr/share/libubox/jshn.sh
+case "$1" in
+  list) echo '{"status":{},"ports":{},"port_summary":{},"battery_summary":{},"usb_status":{},"build":{},"bench":{},"bench_run":{},"data_on":{},"data_off":{},"usb_mode":{"mode":"String"},"cpu":{},"power":{},"power_history":{},"md_check":{},"imei_status":{},"imei_write":{"imei":"String"},"imei_apply":{},"imei_rollback":{},"power_config":{},"power_set":{"mode":"String","low":0,"high":0},"rat_set":{"mode":"String"},"radio":{},"board_trial":{},"retry9":{},"charge_trial":{"input":0,"battery":0},"taier_start":{"city":"String","isp":"String","mode":"String","family":"String"},"taier_status":{},"traffic":{},"phone":{},"records":{"kind":"String","op":"String","id":0},"sms_sync":{},"sms_page":{"before":0},"sms_inbox":{},"sms_send":{"number":"String","text":"String"},"presets":{},"control_status":{},"set_bands":{"lte":"String","nr":"String"},"lock_cell":{"rat":0,"arfcn":0,"pci":0},"reset_bands":{},"reset_cell":{},"redial":{},"at":{"command":"String"},"dtmf":{"key":"String"},"dial":{"number":"String"},"answer":{},"voice":{"op":"String","token":"String","pcm":"String"},"hangup":{},"call_status":{"mode":"String"}}';exit 0;;
+ call) method="$2";; *) exit 1;;
+esac
+snapshot() {
+ exec 8>"/tmp/q10-$method.lock"
+ if flock -n 8 && data=$(timeout -k 1 3 "$@") && [ -n "$data" ];then
+  printf '%s\n' "$data"
+ else echo '{"busy":true}';fi
+}
+case "$method" in
+ retry9|board_trial)
+  p=/sys/bus/i2c/devices/4-005b/q10_power
+  cmd=retry
+  [ "$method" != board_trial ] || cmd=board
+  if echo "$cmd" >"$p/negotiate";then echo '{"ok":true}';else echo '{"ok":false}';fi;;
+ charge_trial)
+  p=/sys/bus/i2c/devices/4-005b/q10_power
+  read -r req
+  json_load "$req" || { echo '{"ok":false}';exit 0; }
+  json_get_var in_ma input
+  json_get_var bat_ma battery
+  reject(){ echo '{"ok":false}'; exit 0; }
+  case "$in_ma:$bat_ma" in
+   0:0) cmd=stop;;
+   *[!0-9:]*|:*|*:|0*|*:*:*) reject;;
+   *)
+    [ "${#in_ma}" -le 4 ] && [ "${#bat_ma}" -eq 4 ] &&
+    [ "$in_ma" -ge 500 ] && [ "$in_ma" -le 3000 ] && [ "$((in_ma%50))" -eq 0 ] &&
+    [ "$bat_ma" -ge 1000 ] && [ "$bat_ma" -le 5000 ] && [ "$((bat_ma%100))" -eq 0 ] || reject
+    [ ! -e /tmp/q10/role-changing ] && [ ! -e /tmp/q10/host-boot ] &&
+    grep -qx attached=2 /sys/bus/i2c/devices/4-0047/status &&
+    grep -qx 'not attached' /sys/class/udc/11201000.usb/state &&
+    grep -qx 0 /sys/class/net/usb0/carrier || reject
+    cmd="$in_ma $bat_ma";;
+  esac
+  [ -w "$p/trial" ] && echo "$cmd" >"$p/trial" || reject
+  echo '{"ok":true}';;
+ taier_start) exec /usr/libexec/q10-taier start;;
+ taier_status) exec /usr/libexec/q10-taier status;;
+ traffic) exec /usr/sbin/q10-traffic;;
+ build)
+  lab=$(sed -nE 's/.*[(]q10-(ppe-)?lab([0-9]+)@mt6890[)].*/Lab\2/p' /proc/version)
+  json_init;json_add_string kernel_lab "$lab";json_add_string system_lab Lab43;json_dump;;
+ bench|bench_run) exec /usr/sbin/q10-bench "$method";;
+ data_on|data_off) exec /usr/sbin/q10-data "$method";;
+ port_summary|battery_summary) exec /usr/libexec/q10-summary "$method";;
+ usb_status) snapshot /usr/sbin/q10-ports status;;
+ ports) snapshot /usr/sbin/q10-ports detail;;
+ usb_mode)
+  read -r input
+  json_load "$input" || { echo '{"error":"请求无效"}';exit 0; }
+  json_get_var mode mode
+  if [ "$mode" = host ] && grep -qsx profile=p16 /sys/bus/i2c/devices/4-005b/q10_power/port;then echo '{"error":"P16 供电版只支持 USB 从机"}';exit 0;fi
+  case "$mode" in auto|rndis|ncm|ecm|host) ;; *) echo '{"error":"不支持此模式"}';exit 0;;esac
+  if [ -e /etc/config/q10usb ] && uci set "q10usb.main.mode=$mode" && uci commit q10usb; then
+   echo '{"ok":true}'
+  else echo '{"error":"当前固件尚不支持切换，请升级完整 PRODUCT12"}';fi;;
+ records) exec flock -w 3 /var/lock/q10-inbox.lock lua /usr/lib/q10/q10-history.lua records;;
+ sms_sync) exec flock -w 2 /var/lock/q10-inbox.lock flock -w 3 /var/lock/q10-mipc.lock lua /usr/lib/q10/q10-sms.lua sync;;
+ sms_page|sms_inbox) exec lua /usr/lib/q10/q10-sms.lua page;;
+ sms_send) exec lua /usr/lib/q10/q10-sms.lua send;;
+ call_status)
+  mode=''
+  read -r request
+  if json_load "$request";then json_get_var mode mode;fi
+  exec lua /usr/lib/q10/q10-call.lua status "$mode";;
+ dtmf) exec lua /usr/lib/q10/q10-call.lua dtmf;;
+ dial) exec lua /usr/lib/q10/q10-call.lua dial;;
+ answer) exec lua /usr/lib/q10/q10-call.lua answer;;
+ voice) exec lua /usr/lib/q10/q10-voice.lua;;
+ hangup) exec lua /usr/lib/q10/q10-call.lua hangup;;
+  phone) exec /usr/sbin/q10-phone-status;;
+ cpu) exec lua /usr/lib/q10/q10-radio.lua --cpu;;
+ imei_status) exec /usr/sbin/q10-imei status;;
+ imei_write) exec /usr/sbin/q10-imei write;;
+ imei_apply) exec /usr/sbin/q10-imei apply;;
+ imei_rollback) exec /usr/sbin/q10-imei rollback;;
+ md_check) exec /usr/sbin/q10-md-check;;
+ power_history) snapshot lua /usr/lib/q10/q10-radio.lua --history;;
+ power) snapshot lua /usr/lib/q10/q10-radio.lua --power;;
+ power_config)
+  if grep -qsx profile=p16 /sys/bus/i2c/devices/4-005b/q10_power/port;then echo '{"profile":"p16","mode":"normal"}';exit 0;fi
+  exec lua /usr/lib/q10/q10-power.lua get;;
+ power_set) exec flock -w 5 /var/lock/q10-power.lock lua /usr/lib/q10/q10-power.lua save;;
+ rat_set) /usr/sbin/q10-control rat;;
+ control_status) echo '{}' | /usr/sbin/q10-control status;;
+ set_bands) /usr/sbin/q10-control bands;;
+ lock_cell) /usr/sbin/q10-control cell;;
+ reset_bands) echo '{}' | /usr/sbin/q10-control reset_bands;;
+ reset_cell) echo '{}' | /usr/sbin/q10-control reset_cell;;
+ radio) exec /usr/sbin/q10-radio-status;;
+ presets) cat /usr/share/q10/at-presets.json;;
+ status)
+  modem=$(cat /sys/kernel/ccci/boot 2>/dev/null)
+  if [ "$(printf %s "$modem" | cut -c5)" = 4 ];then
+  sim=$(q10-cell-cli --sim_get_state 2>/dev/null)
+  nw=$(q10-cell-cli --check_nw_status 2>/dev/null)
+  cops=$(q10-cell-cli --at_cmd 'AT+COPS?' 2>/dev/null)
+  signal=$(q10-cell-cli --at_cmd 'AT+CSQ' 2>/dev/null)
+  cesq=$(q10-cell-cli --at_cmd 'AT+CESQ' 2>/dev/null)
+  fi
+  cpu=$(cat /sys/bus/platform/devices/q10_cpu_clock/pll_hz 2>/dev/null)
+  json_init;json_add_string model 'COMPAL CAT Q10';json_add_string modem "$modem"
+  case "$modem" in
+   md1:5*)
+    sig=$(dmesg | awk '
+     /nr_slm_rpt_hndlr[.]c:8013/ {print "nr_slm_rpt_hndlr"}
+     /ccismcore_ccci[.]c:2031/ {print "ccismcore_ccci"}
+     /ccci1.fsm.filename = / {f=$NF; seen=NR}
+     /ccci1.fsm.line = / {
+      if (NR-seen<=8 && f ~ /nr_slm_rpt_hndlr[.]c$/ && $NF==8013) print "nr_slm_rpt_hndlr"
+      if (NR-seen<=8 && f ~ /ccismcore_ccci[.]c$/ && $NF==2031) print "ccismcore_ccci"
+      f=""
+     }')
+    case "$sig" in *nr_slm_rpt_hndlr*) json_add_boolean md_nr_assert 1;; esac
+    case "$sig" in *ccismcore_ccci*) json_add_boolean md_ccci_assert 1;; esac
+    ;;
+  esac
+  json_add_string sim "$sim";json_add_string registration "$nw";json_add_string operator "$cops";json_add_string signal "$signal";json_add_string extended_signal "$cesq";json_add_string cpu_pll_hz "$cpu";json_add_string state "$(cat /tmp/q10/state 2>/dev/null)";json_add_string timezone "$(date '+%Y-%m-%d %H:%M:%S %Z')"
+  json_add_string usb_peer "$(q10-usb-peer)"
+  if /usr/sbin/q10-data enabled;then json_add_boolean data_enabled 1;else json_add_boolean data_enabled 0;fi
+  json_add_string usb_mode "$(uci -q get q10usb.main.mode)"
+  json_add_object interfaces
+  for name in lan cellular cellular6;do value=$(ifstatus "$name" 2>/dev/null);json_add_string "$name" "$value";done
+  json_close_object;json_dump;;
+ redial) /usr/sbin/q10-data enabled || { echo '{"error":"请先打开移动数据"}';exit 0; }
+  /usr/sbin/q10-control-redial </dev/null >/tmp/q10/redial.log 2>&1 & echo '{"accepted":true}';;
+ at)
+  [ "$(cat /sys/kernel/ccci/boot 2>/dev/null | cut -c5)" = 4 ] || { echo '{"error":"基带未就绪"}';exit 0; }
+  read -r input;json_load "$input";json_get_var command command
+  [ "${#command}" -le 256 ] || { echo '{"error":"命令过长"}';exit 0; }
+  case "$command" in AT*|at*) ;; *) echo '{"error":"请输入 AT 命令"}';exit 0;;esac
+  printf %s "$command" | LC_ALL=C grep -q '[[:cntrl:]]' && { echo '{"error":"命令不能包含控制字符"}';exit 0; }
+  response=$(q10-cell-cli --at_cmd "$command" 2>&1);code=$?
+  json_init;json_add_int code "$code";json_add_string response "$response";json_dump;;
+ *) echo '{}';;
+esac

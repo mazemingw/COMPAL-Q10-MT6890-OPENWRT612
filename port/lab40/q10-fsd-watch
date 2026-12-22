@@ -1,0 +1,36 @@
+#!/bin/sh
+# Keep the same private mount tree, arguments and single-owner invariant.
+set -eu
+umask 077
+D=/tmp/q10-cell
+R=$D/root
+exec 9>/var/lock/q10-fsd-watch.lock
+flock -n 9 || exit 1
+n=0
+mark(){
+ read -r t _ </proc/uptime
+ echo "$t fsd $1 attempt=$n" >>/tmp/q10/modem-timeline
+ logger -t q10-fsd "$1 attempt=$n uptime=$t"
+}
+while :;do
+ if pidof ccci_fsd >/dev/null;then mark duplicate;exit 1;fi
+ grep -q ' /tmp tmpfs ' /proc/mounts
+ grep -Fq " $R/dev/ccci_md1_sta " /proc/mounts
+ [ -S "$R/var/run/ubus/ubus.sock" ]
+ [ -x "$R/usr/bin/ccci_fsd" ]
+ if [ "$n" -gt 0 ];then
+  pidof ccci_mdinit >/dev/null || exit 1
+  (cd "$D" && sha256sum -c PROTECTED.SHA256SUMS >/dev/null) || { mark integrity-failed;exit 1; }
+  grep -Eq '^md1:[23]([ |]|$)' /sys/kernel/ccci/boot || exit 1
+ fi
+ mark start
+ chroot "$R" /usr/bin/ccci_fsd 0 2 0 9>&- || :
+ mark exit
+ [ "$n" -lt 2 ] || { mark exhausted;exit 1; }
+ n=$((n+1))
+ i=0
+ while ! grep -Eq '^md1:[23]([ |]|$)' /sys/kernel/ccci/boot;do
+  i=$((i+1));[ "$i" -le 45 ] || { mark no-handshake;exit 1; }
+  sleep 1
+ done
+done

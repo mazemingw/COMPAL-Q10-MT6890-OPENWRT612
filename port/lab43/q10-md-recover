@@ -1,0 +1,114 @@
+#!/bin/sh
+# Observe only previously healthy modems. The CCCI FSM owns MD reset and
+# q10-fsd-watch owns ccci_fsd. Never edit the private NV tree or its hashes.
+set -u
+umask 077
+D=/tmp/q10
+B=/sys/kernel/ccci/boot
+guard=/etc/q10/md-reboot.used
+mkdir -p "$D" /var/lock || exit 1
+exec 8>/var/lock/q10-md-recover.lock
+flock -n 8 || exit 1
+note(){
+ printf '%s recover %s\n' "$now" "$1" >>"$D/modem-timeline"
+ logger -t q10-recover "$1 uptime=$now"
+}
+state(){
+ sed -n 's/^md1:\([0-9]*\) .*/\1/p' "$B" 2>/dev/null
+}
+ready(){
+ [ "$(state)" = 4 ] && pidof ccci_fsd >/dev/null && pidof ccci_mdinit >/dev/null
+}
+record(){
+ {
+  echo "event=$fault observed=$now"
+  dmesg | grep -E '\[ccci1/fsm\](md_state change from [0-9]+ to [0-9]+|exception [0-9]+, from fsm_main_thread|MD_BOOT_HS2_FAIL!|brief_info: core_name = [A-Za-z0-9_,()]+|fatal error code 1,2,3 = \[0x[0-9A-Fa-f]+,|line = [0-9]+)' |
+   sed -E 's/(fatal error code 1,2,3 = \[0x[0-9A-Fa-f]+),.*/\1]/' | tail -24
+  grep -E '^[0-9.]+ fsd [a-z-]+ attempt=[0-9]+$' "$D/modem-timeline" |tail -8
+ } >"$D/md-last.new" && mv "$D/md-last.new" "$D/md-last"
+}
+redial(){
+ (
+  exec 9>/var/lock/q10-control-redial.lock
+  flock -n 9 || exit 1
+  [ "$(uci -q get network.cellular.proto)" = q10cell ] || exit 0
+  /usr/sbin/q10-data enabled || exit 0
+  ready || exit 1
+  # Don't rely on netifd's cached 'up' after MD reset.
+  ifdown cellular6
+  ifdown cellular
+  sleep 2
+  ready || exit 1
+  rm -f "$D/data-call.json" "$D/radio.json" "$D/phone.json"
+  /usr/sbin/q10-data enabled || exit 0
+  ifup cellular || exit 1
+  [ "$(uci -q get network.cellular6.disabled)" != 1 ] &&
+    [ "$(uci -q get network.cellular6.auto)" != 0 ] || exit 0
+  ifup cellular6
+ )
+}
+fallback(){
+ [ ! -e /etc/q10/no-md-reboot ] && [ ! -e "$guard" ] || return 1
+ [ ! -e /tmp/sysupgrade.tgz ] && [ ! -e /tmp/q10-update/approved ] || return 1
+ for task in sysupgrade ubiformat ubiupdatevol nandwrite mtd q10-imei q10-imei-blk;do
+  pidof "$task" >/dev/null && return 1
+ done
+ # Exclude the normal LuCI upgrade transaction, then recheck before commit.
+ mkdir -p /tmp/q10-update && mkdir /tmp/q10-update/lock || return 1
+ if [ "$(state)" != 5 ] || ! record ||
+    ! cp "$D/md-last" "$guard.new" || ! mv "$guard.new" "$guard";then
+  rmdir /tmp/q10-update/lock
+  return 1
+ fi
+ note reboot-once
+ sync
+ if [ "$(state)" != 5 ] || ! /sbin/reboot;then
+  rmdir /tmp/q10-update/lock
+  note reboot-cancelled
+  return 1
+ fi
+}
+armed=0
+fault=
+stable=
+retries=0
+announced=0
+while sleep 3;do
+ read -r now rest </proc/uptime || continue
+ now=${now%%.*}
+ md=$(state)
+ if [ "$md" = 4 ] && ready;then
+  [ -n "$stable" ] || stable=$now
+  [ "$((now-stable))" -ge 12 ] || continue
+  armed=1
+  if [ -n "$fault" ];then
+   if redial;then note md-ready
+   else
+    retries=$((retries+1))
+    if [ "$retries" -lt 3 ];then stable=;continue;fi
+    note redial-failed
+   fi
+   fault=
+  fi
+  # Persistent loop breaker even without a working RTC.
+  if [ -f "$guard" ] && [ "$((now-stable))" -ge 21600 ];then
+   mv -f "$guard" /etc/q10/md-last-failure && note rearmed
+  fi
+  continue
+ fi
+ stable=
+ [ "$armed" = 1 ] || continue
+ if [ -z "$fault" ];then
+  [ "$md" = 5 ] || continue
+  fault=$now
+  retries=0
+  announced=0
+  note md-exception
+  echo md-exception >"$D/state"
+  touch "$D/md-exception"
+  record
+ fi
+ [ "$md" = 5 ] && [ "$((now-fault))" -ge 90 ] || continue
+ if fallback;then exit 0;fi
+ if [ "$announced" = 0 ];then note reboot-inhibited;announced=1;fi
+done

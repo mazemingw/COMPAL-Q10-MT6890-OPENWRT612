@@ -1,0 +1,33 @@
+#!/bin/sh
+# q10_power owns roles, VBUS and charge negotiation. Reconcile LAN only.
+mkdir -p /tmp/q10
+p=/sys/bus/i2c/devices/4-005b/q10_power
+prev=
+while :;do
+ s=$(cat "$p/port" 2>/dev/null) || { sleep 2; continue; }
+ echo "$s" | grep -qx phase=busy && { sleep 1;continue; }
+ role=$(echo "$s" | sed -n 's/^role=//p')
+ phase=$(echo "$s" | sed -n 's/^phase=//p')
+ case "$role" in host|device|none) ;; *) sleep 1;continue;; esac
+ if [ "$role" != "$prev" ];then
+  if [ "$role" = host ];then touch /tmp/q10/host-boot
+  else
+   rm -f /tmp/q10/host-boot
+  fi
+  echo "$role" >/tmp/q10/role-state
+  prev=$role
+ fi
+ # Gadget enumeration and netifd can finish after the role event. A
+ # quick reconnect can also recreate usb0 between two identical samples.
+ if [ "$role" = host ];then
+  /usr/sbin/q10-host-lan
+ elif [ "$role" = device ] && [ "$phase" = data ] &&
+      [ -d /sys/class/net/br-lan/bridge ] && [ -d /sys/class/net/usb0 ] &&
+      [ -n "$(cat /sys/kernel/config/usb_gadget/q10/UDC 2>/dev/null)" ] &&
+      [ ! -L /sys/class/net/usb0/master ];then
+  ip link set dev usb0 up &&
+   ubus -t 2 call network.interface.lan add_device '{"name":"usb0"}' >/dev/null 2>&1 || :
+ fi
+ echo "$phase" >/tmp/q10/charge-state
+ sleep 2
+done

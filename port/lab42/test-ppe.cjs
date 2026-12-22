@@ -1,0 +1,33 @@
+const fs = require('fs'), assert = require('node:assert/strict');
+const root = require('path').resolve(__dirname, '../../out/lab42p');
+const code = fs.readFileSync(root + '/ppe.js','utf8');
+assert.equal(code, fs.readFileSync(__dirname+'/ppe.js','utf8'));
+const E = (tag,attr={},list=[]) => ({tag,list,replaceChildren(...items){this.list=items}});
+const q={page:(_,xs)=>xs,panel:(_,xs,save)=>({xs,save}),note:textContent=>({textContent}),btn:label=>({label}),tools:xs=>xs};
+let tick, reply={t:1,lab:42,stage:2,up:1,ppe:true,med_ready:1,med_consumed:1000,ct_synced:0};
+const view = new Function('view','rpc','poll','q','E',code)({extend:x=>x},{declare:x=>async()=>{assert.equal(x.method,'ppe_sample');return reply}},{add:f=>tick=f},q,E);
+global.L={url:x=>x};const page=view.render();
+const fields=()=>Object.fromEntries(page[1].xs[0].list.map(row=>row.list.map(x=>x.list[0])));
+(async()=>{
+ await tick();
+ const label='已调整 TCP 窗口检查的连接数';
+ assert.equal(fields()[label],'0');
+ reply={...reply,t:6,stage:4,ct_synced:1,edma_rx:26,bind_transitions:1,lan_queued:26,binding_enabled:1,paused:0};
+ await tick();assert.equal(fields()[label],'1');
+ assert.equal(page[0].save.disabled,false);
+ reply={...reply,t:7,fin_seen:5,tail_queued:5,stale_drop:0,hard_drop:0,soft_drop:0,cooldown:0,last_foe:3,last_tcp:3,last_flags:16,last_late:1,last_crsn:22,last_sp:10,last_len:1434};
+ await tick();
+ assert.equal(fields()['发现 FIN 表项 / 延迟包入队 / 表项失效丢弃'],'5 / 5 / 0');
+ assert.equal(fields()['最近一次尾包或丢包'],'延迟包入队');
+ assert.equal(fields()['硬件表项 / 连接状态 / TCP 标志'],'FIN / 3 / 16');
+ reply={...reply,t:8,edma_drops:1,stale_drop:1,soft_drop:1,last_late:0,cooldown:5,paused:1};
+ await tick();assert.equal(fields()['最近一次尾包或丢包'],'拒收');
+ reply={...reply,first_code:1,drop_code:4,tail_control:1,tail_unsynced:0,tail_expired:0,tail_limit:4};
+ await tick();assert.equal(fields()['首次拒收原因'],'收尾控制包');
+ assert.equal(fields()['最近拒收原因'],'尾包超过额度');
+ reply={...reply,t:10,cooldown:0,paused:0};
+ await tick();
+ reply={...reply,t:11,lab:28,stage:2,ct_synced:undefined};
+ await tick();assert.equal(fields()[label],'—');
+ console.log('PPE Lab42 LuCI counter and version checks OK')
+})().catch(e=>{console.error(e);process.exitCode=1});

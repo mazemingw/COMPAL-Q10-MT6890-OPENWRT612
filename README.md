@@ -1,6 +1,18 @@
 # 在仁宝 CAT Q10 上运行 OpenWrt
 
-这个仓库记录了我们把 Linux 6.12 移植到仁宝 CAT Q10（MediaTek MT6890）的过程。最新实验版本为 **P20 Lab36**，内核基于 Linux 6.12.118。默认 GitHub Actions 仍然构建 Lab25 的独立源码基线。
+这个仓库记录了我们把 Linux 6.12 移植到仁宝 CAT Q10（MediaTek MT6890）的过程。最新实验版本为 **P20 Lab45**，内核基于 Linux 6.12.118。默认 GitHub Actions 仍然构建 Lab25 的独立源码基线。
+
+## P20 Lab45
+
+[Lab45 源码与构建记录](port/lab45/README.md)包含 rpcd 异步回复修复、双向 CAKE 整形、泰尔测速曲线和 Nightfall 简体中文主题。供电管理使用自动电流策略。默认主题为 Design，默认转发为 FW4 软件卸载。软件低延迟和 PPE 硬件加速按需切换。
+
+Lab45 已完成离线并发、故障注入、虚拟网卡队列及镜像校验。实际蜂窝负载延迟和 LuCI 长时间稳定性仍需上机验证。完整固件依赖本地构建树、厂商组件与签名材料。刷机前请阅读[配套说明](port/lab45/说明.txt)，备份配置与短信。
+
+| 版本 | 源码和验证记录 |
+| --- | --- |
+| Lab37 至 Lab39 | [软件转发与短信](port/lab37/说明.txt) · [21700/50E](docs/LAB38.md) · [网页通话和电池曲线](docs/LAB39.md) |
+| Lab40 至 Lab42P | [Lab40](port/lab40) · [Lab41](port/lab41) · [基带恢复与 TCP 建连](docs/LAB42.md) · [PPE 实测](docs/LAB42P-live.md) |
+| Lab43 至 Lab45 | [尾包与统计](docs/LAB43.md) · [Lab43 实测](docs/LAB43-live.md) · [Lab44 概览](port/lab44/说明.txt) · [Lab45](port/lab45) |
 
 ## P20 Lab36
 

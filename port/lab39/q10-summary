@@ -1,0 +1,44 @@
+#!/bin/sh
+umask 077
+dir=/tmp/q10/summary
+case "$1" in
+ port_summary) key=ports;;
+ battery_summary) key=battery;;
+ *) exit 1;;
+esac
+mkdir -p "$dir" || exit 1
+file=$dir/$key
+read_snapshot() {
+ read -r now rest </proc/uptime || return 1
+ now=${now%%.*}
+ age=999
+ value=
+ [ -r "$file" ] || return 0
+ { read -r stamp && IFS= read -r value; } <"$file" || return 0
+ case "$stamp" in ''|*[!0-9]*) return 0;; esac
+ [ "$now" -ge "$stamp" ] && [ -n "$value" ] && age=$((now-stamp))
+ return 0
+}
+refresh() {
+ flock -n 9 || return
+ read_snapshot || return
+ [ "$age" -ge 4 ] || return
+ case "$key" in
+  ports) result=$(timeout -k 1 3 /usr/sbin/q10-ports brief) || return
+         field='@.mode';;
+  battery) result=$(timeout -k 1 3 lua /usr/lib/q10/q10-radio.lua --power) || return
+           field='@.vbus_uv';;
+ esac
+ check=$(printf '%s\n' "$result" | jsonfilter -e "$field") || return
+ [ -n "$check" ] || return
+ printf '%s\n%s\n' "$now" "$result" >"$file.new" && mv -f "$file.new" "$file"
+}
+read_snapshot || exit 1
+if [ "$age" -ge 4 ];then
+ (refresh) 9>"$file.lock" </dev/null >/dev/null 2>&1 &
+fi
+if [ "$age" -le 12 ];then
+ printf '{"age":%s,"sample":%s}\n' "$age" "$value"
+else
+ echo '{"busy":true}'
+fi
