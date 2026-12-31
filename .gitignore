@@ -8,6 +8,7 @@ tools/
 !/tools/Q10Pack/
 /tools/Q10Pack/*
 !/tools/Q10Pack/BadBlocks.cs
+!/tools/Q10Pack/Q10Pack.ico
 reference/
 downloads/
 build/

@@ -18,7 +18,7 @@ static partial class Package {
         return true;
     }
     static int Align(int size,int unit)=>checked((size+unit-1)/unit*unit);
-    // Only called on hash-verified Lab54/Lab55/Lab56/Lab57/Lab58/Lab59/Lab60/Lab61/Lab62/Lab63/Lab64/Lab65/Lab66/Lab67/Lab68/Lab69/Lab70/Lab71/Lab72/Lab73/Lab74/Lab75/Lab76/Lab77/Lab78/Lab79/Lab80/Lab81/Lab82/Lab83/Lab84/Lab85/Lab86/Lab87/Lab88/Lab89/Lab90 Android v2 images. Preserve both MTK
+    // Only called on hash-verified Lab54/Lab55/Lab56/Lab57/Lab58/Lab59/Lab60/Lab61/Lab62/Lab63/Lab64/Lab65/Lab66/Lab67/Lab68/Lab69/Lab70/Lab71/Lab72/Lab73/Lab74/Lab75/Lab76/Lab77/Lab78/Lab79/Lab80/Lab81/Lab82/Lab83/Lab84/Lab85/Lab86/Lab87/Lab88/Lab89/Lab90/Lab91 Android v2 images. Preserve both MTK
     // certificates in full, including any zero bytes at the end of a signature.
     static int BootLength(byte[] b){
         Check(b.Length>=2048&&Encoding.ASCII.GetString(b,0,8)=="ANDROID!"&&
@@ -53,7 +53,7 @@ static partial class Package {
             return UbiPlan(name,b);
         if(name=="preloader"||name=="preloader_backup")return new ReservePlan(b,"SV5 保持原样");
         if(name=="boot_a"||name=="boot_b"){
-            if((Firmware.Edition!="Lab54" && Firmware.Edition!="Lab55" && Firmware.Edition!="Lab56" && Firmware.Edition!="Lab57" && Firmware.Edition!="Lab58" && Firmware.Edition!="Lab59" && Firmware.Edition!="Lab60" && Firmware.Edition!="Lab61" && Firmware.Edition!="Lab62" && Firmware.Edition!="Lab63" && Firmware.Edition!="Lab64" && Firmware.Edition!="Lab65" && Firmware.Edition!="Lab66" && Firmware.Edition!="Lab67" && Firmware.Edition!="Lab68" && Firmware.Edition!="Lab69" && Firmware.Edition!="Lab70" && Firmware.Edition!="Lab71" && Firmware.Edition!="Lab72" && Firmware.Edition!="Lab73" && Firmware.Edition!="Lab74" && Firmware.Edition!="Lab75" && Firmware.Edition!="Lab76" && Firmware.Edition!="Lab77" && Firmware.Edition!="Lab78" && Firmware.Edition!="Lab79" && Firmware.Edition!="Lab80" && Firmware.Edition!="Lab81" && Firmware.Edition!="Lab82" && Firmware.Edition!="Lab83" && Firmware.Edition!="Lab84" && Firmware.Edition!="Lab85" && Firmware.Edition!="Lab86" && Firmware.Edition!="Lab87" && Firmware.Edition!="Lab88" && Firmware.Edition!="Lab89" && Firmware.Edition!="Lab90")||b.Length!=0x2000000)return new ReservePlan(b,"原始引导");
+            if((Firmware.Edition!="Lab54" && Firmware.Edition!="Lab55" && Firmware.Edition!="Lab56" && Firmware.Edition!="Lab57" && Firmware.Edition!="Lab58" && Firmware.Edition!="Lab59" && Firmware.Edition!="Lab60" && Firmware.Edition!="Lab61" && Firmware.Edition!="Lab62" && Firmware.Edition!="Lab63" && Firmware.Edition!="Lab64" && Firmware.Edition!="Lab65" && Firmware.Edition!="Lab66" && Firmware.Edition!="Lab67" && Firmware.Edition!="Lab68" && Firmware.Edition!="Lab69" && Firmware.Edition!="Lab70" && Firmware.Edition!="Lab71" && Firmware.Edition!="Lab72" && Firmware.Edition!="Lab73" && Firmware.Edition!="Lab74" && Firmware.Edition!="Lab75" && Firmware.Edition!="Lab76" && Firmware.Edition!="Lab77" && Firmware.Edition!="Lab78" && Firmware.Edition!="Lab79" && Firmware.Edition!="Lab80" && Firmware.Edition!="Lab81" && Firmware.Edition!="Lab82" && Firmware.Edition!="Lab83" && Firmware.Edition!="Lab84" && Firmware.Edition!="Lab85" && Firmware.Edition!="Lab86" && Firmware.Edition!="Lab87" && Firmware.Edition!="Lab88" && Firmware.Edition!="Lab89" && Firmware.Edition!="Lab90" && Firmware.Edition!="Lab91")||b.Length!=0x2000000)return new ReservePlan(b,"原始引导");
             Array.Resize(ref b,BootLength(b));
             return new ReservePlan(b,"保留签名及块对齐");
         }

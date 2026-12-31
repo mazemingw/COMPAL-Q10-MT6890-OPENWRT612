@@ -23,6 +23,12 @@ sealed class Project {
     public string LoaderHash;
 }
 static partial class Package {
+#if P20_LAB91
+    static string UpdateInstructions(Firmware fw,string output) =>
+        fw.Name+"\r\n仅限已重排为 44 分区的 Q10。请先备份配置和个人文件，刷写后将清空。\r\n"+
+        "使用 Download Only，禁止格式化。仅写入 boot_a、boot_b、rootfs_a。\r\n"+
+        "不要移动目录。请加载以下文件\r\n"+Path.Combine(output,"flash-update.xml")+"\r\n";
+#endif
     public static string Downloads {
         get {
 #if Q10TEST
@@ -263,7 +269,11 @@ static partial class Package {
                 var verify=XElement.Load(Path.Combine(tmp,"scatter-update.xml")).Element("storage_type").Elements("partition_index").ToArray();
                 var activeParts=verify.Where(x=>(string)x.Element("is_download")=="true").ToArray();
                 Check(verify.Length==45&&activeParts.Length==(fw.Lab6?2:3)&&targets.All(t=>activeParts.Any(x=>(string)x.Element("partition_name")==t.Key&&(string)x.Element("file_name")==t.Value)),"增量分区不匹配");
+#if P20_LAB91
+                File.WriteAllText(Path.Combine(tmp,"README.txt"),UpdateInstructions(fw,output),Encoding.UTF8);
+#else
                 File.WriteAllText(Path.Combine(tmp,"README.txt"),fw.Name+" · 仅限已重排的 44 分区 Q10。不要格式化。仅 Download Only，加载 "+Path.Combine(output,"flash-update.xml")+(fw.Lab6?"。仅供 P20 A 槽启动的本机测试。只写 boot_a 和 rootfs_a，保留 boot_b。内含 R4 快充和 PPE 诊断，硬件绑定默认关闭。尚未上板。":"。只写 boot_a、boot_b、rootfs_a。")+"根分区配置及个人文件将清空，请提前备份。不要移动目录。",Encoding.UTF8);
+#endif
                 if(fw.DualLab)File.AppendAllText(Path.Combine(tmp,"README.txt"),"\r\n双槽均写入同一个 "+Firmware.LabName+" 内核，原 B 槽会被覆盖。rootfs_a 包含 R4 快充与 PPE 诊断。请在刷机电脑运行生成器。升级后进入系统 → PPE 诊断，按 Ctrl+F5 刷新。硬件绑定默认关闭。",Encoding.UTF8);
                 if(fw.ProfileNote.Length>0)File.AppendAllText(Path.Combine(tmp,"README.txt"),"\r\n"+fw.ProfileNote+"\r\n",Encoding.UTF8);
             foreach(var file in new[]{"flash-update.xml","scatter-update.xml","README.txt"})files.Add(file,Sha(Path.Combine(tmp,file)));
